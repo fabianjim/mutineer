@@ -726,7 +726,11 @@ def _baseline_failed(run: EngineRun) -> Finding:
         audience=Audience.HUMAN,
         message="The test suite fails without any mutant, so no mutation result can be trusted.",
         evidence={"output": run.baseline_output or ""},
-        next_action="Make the test suite pass, then run Mutineer again.",
+        next_action=(
+            "If the tests shown above fail with plain pytest, make them pass. If they pass "
+            "there, the failure comes from running them under mutation testing, and the "
+            "output above shows where. Then run Mutineer again."
+        ),
     )
 
 

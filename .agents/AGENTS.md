@@ -88,8 +88,10 @@ for them:
     it when there are none; always skip the clean run: it passes whenever stats did,
     because no test runs in the process the mutants start from;
   - split the stats run round-robin over `min(max_children, 4, tests)` children; under
-    `fork` run even one chunk, and the forced fail, in a forked child, because every mutant
-    forks from the launcher and a test run there would run a second time in each mutant.
+    `fork` run the listing, even one chunk, and the forced fail in a forked child, because
+    every mutant forks from the launcher: a test run there would run a second time in each
+    mutant, and after any pytest session there pytest escapes `ids=` ids again (`\u03bc`
+    becomes `\\u03bc`), so a later session finds no test by the listed id.
     A split can fail a suite with test pollution, which Mutineer doesn't support. After the
     mutants, rerun unmutated the covering tests of each function with no survivor, as its
     mutants ran them, because pollution inside one stats child kills every mutant of such

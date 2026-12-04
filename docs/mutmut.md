@@ -123,9 +123,16 @@ children, each a stats run of its own whose results are merged as mutmut merges 
 child's (with every caller kept in `function_dependencies`). More than 4 children bought
 nothing on Mutineer's own suite, and round-robin was balanced where splitting by file was
 not. Under `forkserver` the listing runs in a child, and one chunk is mutmut's own run.
-Under `fork` (mutmut's default) the listing runs in the launcher, as mutmut's does, and
-even one chunk runs in a forked child: every mutant forks from the launcher, so no test may
-run there (see "Failures and exit codes").
+Under `fork` (mutmut's default) the listing and even one chunk run in forked children, so
+no pytest session runs in the launcher that every mutant forks from: no test may run there
+(see "Failures and exit codes"), and neither may a listing. pytest stores the ids it makes
+for a test parametrized with `ids=` on its `parametrize` mark, already escaped (`μ` is
+`\u03bc`), and a later session in the same process reads them back as given ids and
+escapes them again (`\\u03bc`). mutmut's own `fork` path lists in the launcher, so its
+stats run gets ids that no forked session finds: pytest exits 4 (`not found`), mutmut
+raises, and the stats run fails. With the listing in a child, the listing, every stats
+child and every mutant are each the first session in their process and see the same ids,
+as the rule map's own pytest process does.
 
 ## Failures and exit codes
 
@@ -135,7 +142,8 @@ run there (see "Failures and exit codes").
   - `failed to collect stats`: a test fails in the stats run, which always runs, because the
     engine deletes `mutants/` and `mutmut-stats.json` before each pass; also a collection
     error while listing the tests for the split stats run. The failing children's pytest
-    output is shown under `fork`; under `forkserver` it stays in the child.
+    output is shown under `fork`, also for a child that ended without a result, with a
+    line naming its exit code; under `forkserver` it stays in the child.
 - **The clean-test and forced-fail runs** come after stats. mutmut picks their tests by
   fnmatching the requested names against its test map, whose keys (`pkg.mod.x_f`) never
   contain `__mutmut_`, so with Mutineer's per-function globs it finds none and runs the whole
@@ -167,7 +175,7 @@ run there (see "Failures and exit codes").
   Test pollution (a test that passes only after another ran first in the same process) is
   not supported. Under `fork`, when the two tests land in different stats children the stats
   run fails, a BLOCK, and the launcher prints a line naming test pollution as the likely
-  cause. When they land in the same child (always with one chunk, and under `forkserver`
+  cause (only when a child reported failing tests, not when one crashed). When they land in the same child (always with one chunk, and under `forkserver`
   with mutmut's own single child), the stats run passes, and every mutant of a function
   covered by the dependent test but not the other one fails it whatever the mutant did: a
   false kill of every mutant. So after the mutants the launcher reruns unmutated

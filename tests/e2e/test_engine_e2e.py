@@ -20,6 +20,7 @@ import pytest
 
 from mutineer.engine.mutmut_engine import MutmutEngine
 from mutineer.models import Diff, EngineRun, MutantResult, MutantStatus, RuleMap
+from mutineer.rules import collect_rule_map
 
 pytestmark = pytest.mark.slow
 
@@ -579,6 +580,98 @@ def test_test_pollution_dealt_into_one_stats_child_blocks_under_fork(
     # the sorted ids dealt over two children: [test_a, test_b] and [test_a2]
     run = MutmutEngine(max_children=2).run(diff_of(root), {}, root)
     assert_polluted_kills_block(run)
+
+
+# pytest stores the escaped ids of ids=str on the mark and escapes them again in every later
+# session in the same process: the second one sees test_f[1-\\\\u03bc], not test_f[1-\\u03bc]
+ESCAPED_ID_TESTS = """\
+import pytest
+from pkg.m import f, g
+
+
+@pytest.mark.rule("R-1")
+@pytest.mark.parametrize(("x", "unit"), [(1, "μ")], ids=str)
+def test_f(x, unit):
+    assert f(x) == 2
+
+
+def test_g():
+    assert g(2) == 4
+
+
+def test_g_again():
+    assert g(3) == 6
+"""
+
+
+def test_escaped_test_ids_get_a_verdict_under_fork(git_repo: Any, diff_of: DiffOf) -> None:
+    root = pkg_repo(git_repo, "fork", ESCAPED_ID_TESTS)
+    rule_map = collect_rule_map(root)
+    (escaped,) = (t for t in rule_map if "test_f[" in t)
+    assert "\\u03bc" in escaped  # pytest's own escape, once
+
+    # two children: test_f is in one chunk, so its child is given the listing's id
+    run = MutmutEngine(max_children=2).run(diff_of(root), rule_map, root)
+    assert not run.baseline_failed, run.baseline_output
+    assert run.tests_by_function["pkg.m.x_f"] == [escaped]  # the same id as the rule map's
+    f_results = [r for r in run.results if r.function == "pkg.m.x_f"]
+    assert f_results
+    assert {r.status for r in f_results} <= {K, S}  # real statuses, no timeout
+    assert K in {r.status for r in by_run(run, "rule") if r.function == "pkg.m.x_f"}
+
+
+CRASHING_STATS_TESTS = """\
+import os
+
+from pkg.m import f, g
+
+
+def test_crash(capsys):
+    if os.environ.get("MUTANT_UNDER_TEST") == "stats":
+        with capsys.disabled():
+            print("leaving the stats child early")
+        os._exit(3)
+    assert f(1) == 2
+
+
+def test_g():
+    assert g(2) == 4
+"""
+
+
+def test_crashed_stats_child_shows_its_own_output_under_fork(
+    git_repo: Any, diff_of: DiffOf
+) -> None:
+    root = pkg_repo(git_repo, "fork", CRASHING_STATS_TESTS)
+    run = MutmutEngine(max_children=2).run(diff_of(root), {}, root)
+    assert run.baseline_failed
+    assert run.results == []
+    out = run.baseline_output or ""
+    assert "leaving the stats child early" in out  # the crashed child's own output
+    assert "(exit 3)" in out
+    assert "test pollution" not in out  # no child reported a failing test
+    assert "tests/test_m.py::test_g" not in out  # no --collect-only listing
+
+
+LISTING_COLLECTION_ERROR = """\
+from pkg.m import f, g
+
+raise RuntimeError("this module can't be collected")
+
+
+def test_f():
+    assert f(1) == 2
+"""
+
+
+def test_failed_listing_child_shows_its_output_under_fork(git_repo: Any, diff_of: DiffOf) -> None:
+    root = pkg_repo(git_repo, "fork", LISTING_COLLECTION_ERROR)
+    run = MutmutEngine(max_children=2).run(diff_of(root), {}, root)
+    assert run.baseline_failed
+    assert run.results == []
+    out = run.baseline_output or ""
+    assert "this module can't be collected" in out  # the listing child's pytest output
+    assert "listing the tests for mutmut's stats run failed" in out
 
 
 MIXED_TESTS = """\

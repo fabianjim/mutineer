@@ -156,6 +156,22 @@ def test_terminal_shows_markup_like_text_literally(build: Any) -> None:
     assert "Saw [bold]x[/bold] in a test." in text
 
 
+def test_terminal_says_how_much_baseline_output_it_left_out(build: Any) -> None:
+    def rendered(lines: int) -> str:
+        output = "\n".join(f"line {i}" for i in range(1, lines + 1))
+        finding = build.finding(
+            "block", kind="baseline_failed", check="mutation", evidence={"output": output}
+        )
+        return terminal.render(decide([finding], base="abc", head="WORKTREE"))
+
+    cut = rendered(25)
+    assert "5 earlier lines left out; --format json has them" in cut
+    assert "line 5\n" not in cut and "line 6\n" in cut and "line 25\n" in cut
+    whole = rendered(20)
+    assert "left out" not in whole
+    assert "line 1\n" in whole
+
+
 def test_terminal_wraps_long_text_without_trailing_spaces(build: Any) -> None:
     finding = build.finding("info", message="word " * 60, next_action="next " * 60)
     for color in (False, True):

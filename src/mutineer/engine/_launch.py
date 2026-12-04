@@ -20,18 +20,24 @@ test; if the covering tests don't fail, it falls back to mutmut's unscoped run. 
 always skipped: it only checks an exit code, and it always passes when stats did, because
 no test ever runs in the process the mutants start from.
 
-``run`` also splits mutmut's full stats run: the selected tests are listed (in a child under
-``forkserver``, in the launcher under ``fork``, as mutmut does), sorted and dealt round-robin
-into ``min(max_children, STATS_CHILDREN, tests)`` chunks, each a stats run in its own
-concurrent child, merged as mutmut merges its single child's result. A collection error in
-the listing makes the stats run fail, as one in the stats run itself does. Under
-``forkserver``, one chunk or fewer, or an incremental stats run, is mutmut's own run. Under
-``fork`` the stats run always runs in forked children, even as one chunk, so the launcher,
-which every mutant forks from, never runs a test: a test that passes only once per process
-then passes in each mutant, as under ``forkserver``. The children's pytest output is printed
-when one fails, and when a split stats run fails the launcher adds that a test may depend on
-another having run first in the same process (test pollution), which Mutineer doesn't
-support. Two such tests dealt into the same child pass; the check below catches that.
+``run`` also splits mutmut's full stats run: the selected tests are listed in a child,
+sorted and dealt round-robin into ``min(max_children, STATS_CHILDREN, tests)`` chunks, each a
+stats run in its own concurrent child, merged as mutmut merges its single child's result. A
+collection error in the listing makes the stats run fail, as one in the stats run itself
+does. Under ``forkserver``, one chunk or fewer, or an incremental stats run, is mutmut's own
+run. Under ``fork`` the listing and the stats run always run in forked children, even as
+one chunk, so the launcher, which every mutant forks from, never runs a pytest session: a
+test that passes only once per process then passes in each mutant, as under
+``forkserver``, and every session is the first in its process. That matters because pytest
+stores the ids it makes for ``parametrize(..., ids=...)`` on the mark, already escaped, and
+escapes them again in each later session in the same process (``\\u03bc`` becomes
+``\\\\u03bc``): a listing in the launcher (mutmut's own ``fork`` path) gives ids no forked
+session finds. Under ``fork`` the listing child's and the stats children's pytest output is
+printed when one fails, with a line naming the exit code of a child that sent no result.
+When a split stats run fails because a child reported failing tests, the launcher adds that
+a test may depend on another having run first in the same process (test pollution), which
+Mutineer doesn't support. Two such tests dealt into the same child pass; the check below
+catches that.
 
 ``run --mutineer-rule-first`` (the launcher strips the flag before mutmut reads
 ``sys.argv``; a launcher argument, not an environment variable, which would leak into the
@@ -435,12 +441,14 @@ def _split_stats_run() -> None:
     mutmut merges its single child's. A listing that fails (a collection error) returns a
     non-zero code, so mutmut reports a failed stats run.
 
-    Under ``forkserver`` the listing runs in a child, and with one chunk or fewer, or for
-    an incremental stats run, mutmut's own method runs unchanged. Under ``fork`` the
-    listing runs in the launcher, as mutmut's does, and every stats run, even one chunk,
-    runs in a forked child: the launcher is the process every mutant forks from, so no test
-    may run there. A failing child's pytest output is printed, and a failing split run adds
-    a line naming test pollution, the likely cause when the suite passes in one process.
+    Under ``forkserver`` the listing runs in mutmut's child, and with one chunk or fewer, or
+    for an incremental stats run, mutmut's own method runs unchanged. Under ``fork`` the
+    listing and every stats run, even one chunk, run in forked children: the launcher is the
+    process every mutant forks from, so no pytest session may run there (a test would run
+    again in each mutant, and parametrize ids would be escaped twice in every later
+    session). A failing child's pytest output is printed, and a split run in which a child
+    reported failing tests adds a line naming test pollution, the likely cause when the
+    suite passes in one process.
     """
     from mutmut.runners.harness import CollectTestsFailedException
     from mutmut.workers import isolation
@@ -461,24 +469,33 @@ def _split_stats_run() -> None:
         k = min(self.max_workers, STATS_CHILDREN, len(ids))
         if k <= 1:  # no ids fails in mutmut's own run as it always did
             return int(original(self, tests))
-        return _stats_in_children(
+        code, _ = _stats_in_children(
             lambda: self.test_runner_class(**self.test_runner_args),
             [ids[i::k] for i in range(k)],
         )
+        return code
 
     def fork_collect_stats(self: Any, tests: Any) -> int:
         chunks = [list(tests)] if tests else None  # incremental: never for Mutineer
         if chunks is None:
-            try:
-                ids = sorted(self.list_all_tests().ids)
-            except CollectTestsFailedException:
+            # in a child: a pytest session in the launcher would make every later one in
+            # its forks re-escape ids pytest stored on a parametrize mark
+            def list_tests() -> list[str] | None:
+                try:
+                    return sorted(self.list_all_tests().ids)
+                except CollectTestsFailedException:  # pytest's output above says why
+                    return None
+
+            ((_, ids, output),) = _in_children([list_tests], limit=1, capture=True)
+            if ids is None:
+                print(output, end="")
                 print("mutineer: listing the tests for mutmut's stats run failed")
                 return 1
             # no ids: one empty chunk, mutmut's own "every test", which fails as it always did
             k = max(1, min(self.max_workers, STATS_CHILDREN, len(ids)))
             chunks = [ids[i::k] for i in range(k)]
-        code = _stats_in_children(lambda: self.test_runner, chunks, show_output=True)
-        if code and len(chunks) > 1:
+        code, tests_failed = _stats_in_children(lambda: self.test_runner, chunks, show_output=True)
+        if tests_failed and len(chunks) > 1:
             print(TEST_POLLUTION)
         return code
 
@@ -488,13 +505,15 @@ def _split_stats_run() -> None:
 
 def _stats_in_children(
     make_runner: Callable[[], Any], chunks: list[list[str]], *, show_output: bool = False
-) -> int:
+) -> tuple[int, bool]:
     """Run mutmut's stats collection on each chunk in its own child, merge into ``state()``.
 
     ``make_runner`` gives the test runner, called in the child. With ``show_output``, each
-    child's output is sent back with its result and printed, in chunk order, for the
-    children that failed. Returns 0 only when every child sent a result and every result's
-    exit code is 0.
+    child's output is kept and printed, in chunk order, for the children that failed. A child
+    that sent no result (it raised, crashed or was cut off) also gets a line naming its exit
+    code. Returns 0 only when every child sent a result and every result's exit code is 0,
+    and whether any child sent a result with a non-zero exit code: tests failed, rather than
+    a child crashing.
     """
     import functools
 
@@ -513,12 +532,15 @@ def _stats_in_children(
 
     jobs = [functools.partial(run_chunk, chunk) for chunk in chunks]
     failed = 0
+    tests_failed = False
     for code, sent, output in _in_children(jobs, limit=len(jobs), capture=show_output):
         try:
             result = StatsResult.from_dict(sent) if sent is not None else None
         except Exception:  # a cut-off result
             result = None
         if result is None:
+            print(output, end="")
+            print(f"mutineer: a stats child ended without a result (exit {code})")
             failed = failed or code or 1
             continue
         if show_output and result.exit_code and output:
@@ -531,7 +553,8 @@ def _stats_in_children(
             # several children can report the same function: keep every edge
             state().function_dependencies[key] |= callers
         failed = failed or result.exit_code
-    return int(failed)
+        tests_failed = tests_failed or bool(result.exit_code)
+    return int(failed), tests_failed
 
 
 def _in_children(
@@ -541,8 +564,10 @@ def _in_children(
 
     Returns, per job and in job order, the child's exit code, the job's return value
     (``None`` when the child sent none: it raised, crashed or was cut off) and, with
-    ``capture``, what the job printed to ``sys.stdout`` and ``sys.stderr``. Each pipe is read
-    to the end before its child is reaped, and every child is reaped on every path.
+    ``capture``, what the child printed to ``sys.stdout`` and ``sys.stderr``, also when the
+    job raised (with the traceback) or the child ended early. Captured output goes unbuffered
+    to an unnamed temp file, so an ``os._exit`` loses none of it. Each pipe is read to the
+    end before its child is reaped, and every child is reaped on every path.
     """
     import contextlib
     import io
@@ -550,23 +575,13 @@ def _in_children(
     import signal
     import traceback
 
-    def run_job(job: Callable[[], Any]) -> bytes:
-        streams = sys.stdout, sys.stderr
-        captured = io.StringIO()
-        if capture:
-            sys.stdout = sys.stderr = captured
-        try:
-            value = job()
-        finally:
-            sys.stdout, sys.stderr = streams
-        return pickle.dumps((value, captured.getvalue()))
-
     results: list[tuple[int, Any, str]] = [(1, None, "")] * len(jobs)
-    readers: dict[int, tuple[int, int]] = {}  # pid -> job index and its pipe's read end
+    # pid -> job index, its pipe's read end and its output file
+    readers: dict[int, tuple[int, int, Any]] = {}
     running: set[int] = set()  # pids not reaped yet
 
     def collect(pid: int) -> None:
-        index, read_fd = readers.pop(pid)
+        index, read_fd, out = readers.pop(pid)
         # read the pipe to the end before waiting: a child blocks on a full pipe
         with os.fdopen(read_fd, "rb") as pipe:
             payload = pipe.read()
@@ -576,37 +591,47 @@ def _in_children(
         value, output = None, ""
         if code == 0:
             with contextlib.suppress(Exception):  # an empty or cut-off payload
-                value, output = pickle.loads(payload)
+                value = pickle.loads(payload)
+        if out is not None:
+            out.seek(0)
+            output = out.read().decode("utf-8", errors="replace")
         results[index] = (code, value, output)
 
-    try:
-        for index, job in enumerate(jobs):
-            if len(running) >= limit:
-                collect(next(iter(readers)))  # the oldest
-            read_fd, write_fd = os.pipe()
-            pid = os.fork()
-            if pid == 0:
-                try:
-                    os.close(read_fd)
-                    payload = run_job(job)
-                    with os.fdopen(write_fd, "wb") as pipe:
-                        pipe.write(payload)
-                except BaseException:
-                    traceback.print_exc()
-                    os._exit(1)
-                os._exit(0)
-            os.close(write_fd)
-            readers[pid] = (index, read_fd)
-            running.add(pid)
-        while readers:
-            collect(next(iter(readers)))
-    finally:
-        # only left over when this process failed half-way: leave no orphan behind
-        for _, read_fd in readers.values():
-            os.close(read_fd)
-        for pid in running:  # not reaped yet, so the pid is still this child's
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
+    with contextlib.ExitStack() as files:
+        try:
+            for index, job in enumerate(jobs):
+                if len(running) >= limit:
+                    collect(next(iter(readers)))  # the oldest
+                out = files.enter_context(tempfile.TemporaryFile()) if capture else None
+                read_fd, write_fd = os.pipe()
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        os.close(read_fd)
+                        if out is not None:  # for good: the child ends here
+                            raw = io.FileIO(out.fileno(), "w", closefd=False)
+                            sys.stdout = sys.stderr = io.TextIOWrapper(
+                                raw, encoding="utf-8", errors="replace", write_through=True
+                            )
+                        payload = pickle.dumps(job())
+                        with os.fdopen(write_fd, "wb") as pipe:
+                            pipe.write(payload)
+                    except BaseException:
+                        traceback.print_exc()
+                        os._exit(1)
+                    os._exit(0)
+                os.close(write_fd)
+                readers[pid] = (index, read_fd, out)
+                running.add(pid)
+            while readers:
+                collect(next(iter(readers)))
+        finally:
+            # only left over when this process failed half-way: leave no orphan behind
+            for _, read_fd, _ in readers.values():
+                os.close(read_fd)
+            for pid in running:  # not reaped yet, so the pid is still this child's
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
     return results
 
 

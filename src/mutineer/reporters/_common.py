@@ -8,7 +8,7 @@ from typing import Any
 from mutineer.models import Finding, Score, Verdict
 
 BASELINE_LINES = 20
-"""How much of a failing baseline's output the reports show."""
+"""How much of a failing baseline's output the reports show; they say how much they left out."""
 
 
 def score_text(score: Score | None) -> str:
@@ -64,7 +64,12 @@ def detail_lines(f: Finding, code: Callable[[str], str]) -> list[str]:
         out += [f"test: {code(str(t))}" for t in tests]
     output = ev.get("output")
     if f.kind == "baseline_failed" and isinstance(output, str) and output:
-        out += [code(line) for line in output.splitlines()[-BASELINE_LINES:]]
+        lines = output.splitlines()
+        if len(lines) > BASELINE_LINES:
+            left_out = len(lines) - BASELINE_LINES
+            noun = "line" if left_out == 1 else "lines"
+            out.append(f"… {left_out} earlier {noun} left out; --format json has them")
+        out += [code(line) for line in lines[-BASELINE_LINES:]]
     return out
 
 
