@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import sys
 import time
@@ -16,7 +17,7 @@ from mutineer import fingerprint, gitdiff, state
 from mutineer.checks import tamper
 from mutineer.config import Config, load_config
 from mutineer.engine import Engine
-from mutineer.engine.mutmut_engine import MutmutEngine
+from mutineer.engine.mutmut_engine import MutmutEngine, wipe_mutants
 from mutineer.errors import CollectionError, MutineerError, RulesError
 from mutineer.ledger import (
     ANSWERS_FILE,
@@ -67,8 +68,16 @@ def run(
 def judge(root: Path, base: str | None, *, no_mutation: bool, no_reuse: bool) -> Verdict:
     """What ``run`` decides for the diff in ``root``, with the state stored as ``run`` does.
 
-    Prints nothing itself; ``run`` and ``hook stop`` render the result.
+    Prints nothing itself; ``run`` and ``hook stop`` render the result. ``mutants/`` is
+    gone afterwards, however the call ends (see ``remove_mutants``).
     """
+    try:
+        return _judge(root, base, no_mutation=no_mutation, no_reuse=no_reuse)
+    finally:
+        remove_mutants(root)
+
+
+def _judge(root: Path, base: str | None, *, no_mutation: bool, no_reuse: bool) -> Verdict:
     started = time.monotonic()
     config = load_config(root)
     base_ref = gitdiff.resolve_base_ref(root, base or config.base)
@@ -149,6 +158,18 @@ def _last_state(root: Path) -> state.State | None:
 
 def make_engine() -> Engine:
     return MutmutEngine()
+
+
+def remove_mutants(root: Path) -> None:
+    """Delete mutmut's working tree, ``mutants/``, and never raise.
+
+    Nothing reads it once a command is done, and the user's own plain ``pytest`` would
+    collect mutmut's copy of ``tests/`` there and fail on duplicate module names. Called in
+    a ``finally``, so a failed delete (after Ctrl-C mutmut's children may still be writing
+    into the tree) must not hide the command's own result or exception.
+    """
+    with contextlib.suppress(OSError):
+        wipe_mutants(root)
 
 
 @dataclass(frozen=True)

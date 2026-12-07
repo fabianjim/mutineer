@@ -16,6 +16,7 @@ import mutineer.cli.recheck as recheck_cmd
 import mutineer.cli.run as run_cmd
 from mutineer import state
 from mutineer.cli import main
+from mutineer.errors import EngineError
 from mutineer.models import Diff, EngineRun, FunctionRef, MutantResult, MutantStatus, RuleMap
 
 FN = "pkg.mod.x_double"
@@ -569,3 +570,216 @@ def test_dispute_confirmed_is_reported_once(project: Any, engine: FakeEngine, ca
     _base_here(project)
     assert main(["run", "--base", "other", "--no-mutation", "--format", "json"]) == 0
     assert "dispute_confirmed" not in _kinds(json.loads(capsys.readouterr().out))
+
+
+##
+# mutants/ is gone when a command finishes, so the user's plain pytest doesn't collect it
+
+
+def _plant_mutants(root: Path) -> None:
+    """What mutmut leaves: a copy of the project's tests under ``mutants/``."""
+    (root / "mutants" / "tests").mkdir(parents=True, exist_ok=True)
+    (root / "mutants" / "tests" / "test_x.py").write_text("def test_x():\n    pass\n")
+
+
+class TreeEngine(FakeEngine):
+    """Writes ``mutants/`` as mutmut does, then returns, or raises ``failure``."""
+
+    def __init__(self, failure: BaseException | None) -> None:
+        super().__init__()
+        self.failure = failure
+
+    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+        _plant_mutants(root)
+        if self.failure is not None:
+            raise self.failure
+        return super().run(diff, rule_map, root)
+
+    def rerun(self, names: list[str], rule_map: RuleMap, root: Path) -> EngineRun:
+        _plant_mutants(root)
+        if self.failure is not None:
+            raise self.failure
+        return super().rerun(names, rule_map, root)
+
+
+ENDINGS = [
+    pytest.param(None, 0, "", id="verdict"),
+    pytest.param(EngineError("mutmut broke"), 4, "mutineer: mutmut broke", id="engine-error"),
+    pytest.param(KeyboardInterrupt(), 130, "", id="ctrl-c"),
+]
+
+
+@pytest.mark.parametrize(("failure", "code", "err"), ENDINGS)
+def test_run_removes_mutants_however_the_engine_ends(
+    project: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Any,
+    failure: BaseException | None,
+    code: int,
+    err: str,
+) -> None:
+    fake = TreeEngine(failure)
+    monkeypatch.setattr(run_cmd, "make_engine", lambda: fake)
+    assert main(["run", "--format", "json"]) == code
+    assert err in capsys.readouterr().err
+    assert fake.runs == (1 if failure is None else 0)
+    assert not (project.path / "mutants").exists()
+
+
+@pytest.mark.parametrize(("failure", "code", "err"), ENDINGS)
+def test_recheck_removes_mutants_however_the_engine_ends(
+    project: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Any,
+    failure: BaseException | None,
+    code: int,
+    err: str,
+) -> None:
+    monkeypatch.setattr(run_cmd, "make_engine", lambda: FakeEngine())
+    assert main(["run", "--format", "json"]) == 0
+    fake = TreeEngine(failure)
+    monkeypatch.setattr(recheck_cmd, "make_engine", lambda: fake)
+    capsys.readouterr()
+    assert main(["recheck", "--format", "json"]) == code
+    assert err in capsys.readouterr().err
+    assert len(fake.reruns) == (1 if failure is None else 0)
+    assert not (project.path / "mutants").exists()
+
+
+def test_a_reused_verdict_removes_a_leftover_mutants(
+    project: Any, engine: FakeEngine, capsys: Any
+) -> None:
+    assert main(["run", "--format", "json"]) == 0
+    first = json.loads(capsys.readouterr().out)
+    _plant_mutants(project.path)
+    assert main(["run", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == first["status"]
+    assert engine.runs == 1  # the second run reused the stored verdict
+    assert not (project.path / "mutants").exists()
+
+
+def test_no_mutation_removes_a_leftover_mutants(project: Any, engine: FakeEngine) -> None:
+    _plant_mutants(project.path)
+    assert main(["run", "--no-mutation", "--format", "json"]) == 0
+    assert engine.runs == 0
+    assert not (project.path / "mutants").exists()
+
+
+def test_a_recheck_that_stops_early_removes_a_leftover_mutants(
+    project: Any, engine: FakeEngine
+) -> None:
+    _plant_mutants(project.path)
+    assert main(["recheck"]) == 4  # no stored run
+    assert not (project.path / "mutants").exists()
+
+
+def test_fresh_leaves_mutants_alone(project: Any, engine: FakeEngine) -> None:
+    main(["run", "--format", "json"])
+    _plant_mutants(project.path)
+    main(["fresh"])
+    assert (project.path / "mutants" / "tests" / "test_x.py").exists()
+
+
+def test_a_failed_cleanup_keeps_the_verdict(
+    project: Any, engine: FakeEngine, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def refuse(root: Path) -> None:
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(run_cmd, "wipe_mutants", refuse)
+    assert main(["run", "--format", "agent"]) == 0
+    assert agent_json(capsys)["status"] == "warn"
+
+
+def test_run_removes_a_plain_file_named_mutants(project: Any, engine: FakeEngine) -> None:
+    (project.path / "mutants").write_text("not a directory\n")
+    assert main(["run", "--no-mutation", "--format", "json"]) == 0
+    assert not (project.path / "mutants").exists()
+
+
+##
+# what judge hands on and reports
+
+
+class RecordingEngine(FakeEngine):
+    """Records what ``run`` is given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.given: list[tuple[Diff, RuleMap, Path]] = []
+
+    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+        self.given.append((diff, rule_map, root))
+        return super().run(diff, rule_map, root)
+
+
+def test_the_engine_gets_the_diff_and_the_rule_map(
+    project: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = RecordingEngine()
+    monkeypatch.setattr(run_cmd, "make_engine", lambda: fake)
+    assert main(["run", "--format", "json"]) == 0
+    ((diff, rule_map, root),) = fake.given
+    assert [f.path for f in diff.files] == ["src/pkg/mod.py"]
+    assert rule_map == {RULE_TEST: ["DBL-001"]}
+    assert root == project.path
+
+
+def test_judge_works_on_its_root_from_any_directory(
+    project: Any, engine: FakeEngine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    verdict = run_cmd.judge(project.path, None, no_mutation=False, no_reuse=False)
+    assert verdict.status == "warn"
+    assert engine.runs == 1
+
+
+class Clock:
+    """``time`` for ``cli.run``: ``monotonic`` returns ``ticks`` in turn."""
+
+    def __init__(self, *ticks: float) -> None:
+        self.ticks = list(ticks)
+
+    def monotonic(self) -> float:
+        return self.ticks.pop(0)
+
+
+def test_a_reused_verdict_reports_its_own_duration(
+    project: Any, engine: FakeEngine, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    assert main(["run", "--format", "json"]) == 0
+    first = json.loads(capsys.readouterr().out)
+    monkeypatch.setattr(run_cmd, "time", Clock(100.0, 100.12345))
+    assert main(["run", "--format", "json"]) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert engine.runs == 1
+    assert second["duration_s"] == 0.123
+    assert {**second, "duration_s": None} == {**first, "duration_s": None}
+
+
+def test_a_survivor_says_when_no_rule_test_mentions_the_seam(
+    project: Any, engine: FakeEngine, capsys: Any
+) -> None:
+    project.write(".mutineer/rules.toml", RULES.replace("pkg.mod.double", "pkg.mod.halve"))
+    assert main(["run", "--format", "json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    survivors = [f for f in out["findings"] if f["kind"] == "survivor_rule"]
+    assert survivors
+    for f in survivors:
+        assert f["evidence"]["seams"] == {"DBL-001": {"seam": "pkg.mod.halve", "reaches": False}}
+
+
+@pytest.mark.rule("REUSE-001")
+def test_a_run_against_another_base_is_reused_against_it(
+    project: Any, engine: FakeEngine, capsys: Any
+) -> None:
+    _base_here(project)
+    project.write("src/pkg/mod.py", "def double(x):\n    return 2 * x\n")
+    assert main(["run", "--base", "other", "--format", "json"]) == 0
+    capsys.readouterr()
+    assert main(["fresh", "--base", "other"]) == 0
+    assert capsys.readouterr().out == "fresh\n"
+    assert main(["run", "--base", "other", "--format", "json"]) == 0
+    assert engine.runs == 1

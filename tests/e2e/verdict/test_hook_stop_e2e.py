@@ -21,7 +21,6 @@ pytestmark = [pytest.mark.slow, pytest.mark.parametrize("agent", ["claude", "cod
 
 CONSOLE_SCRIPT = Path(sys.executable).parent / "mutineer"
 LAST_RUN = ".mutineer/last-run.json"
-SENTINEL = "mutants/sentinel.txt"
 WORK_PREFIX = "Mutineer found work for you before you stop:"
 FAILING_TEST = "def test_broken():\n    assert 1 == 2\n"
 
@@ -60,13 +59,6 @@ def hook(agent: str, data: dict[str, Any], elsewhere: Path) -> dict[str, Any]:
     return answer
 
 
-def put_sentinel(root: Path) -> Path:
-    path = root / SENTINEL
-    path.parent.mkdir(exist_ok=True)
-    path.write_text("left by the test\n")
-    return path
-
-
 def test_agent_branch_lets_the_agent_stop_with_a_pass_message(
     agent: str, shop_copy: Any, tmp_path: Path
 ) -> None:
@@ -97,12 +89,13 @@ def test_agent_gap_blocks_with_the_two_survivors_then_lets_an_unchanged_tree_sto
         (10, ["SHIP-003"]),
     ]
 
+    # the hook leaves no mutants/ behind, so the user's plain pytest doesn't collect it
+    assert not (root / "mutants").exists()
+
     # the agent stops again without changing anything: the stored verdict matches, no run
-    sentinel = put_sentinel(root)
     stored = (root / LAST_RUN).read_bytes()
     answer = hook(agent, payload(agent, root), tmp_path / "elsewhere")
     assert answer == {}
-    assert sentinel.exists()
     assert (root / LAST_RUN).read_bytes() == stored
 
 

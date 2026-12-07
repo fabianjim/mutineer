@@ -80,7 +80,10 @@ for them:
   - delete `mutants/` before every mutmut run: its cache gives wrong answers across
     branches and passes. Deleted or renamed tests keep running from `mutants/tests/`,
     a test whose body changed keeps its old test map, and a file copied unmutated earlier
-    fails a later run with `nothing matches`. Mutants requested by name always rerun;
+    fails a later run with `nothing matches`. Mutants requested by name always rerun.
+    `run` and `recheck` (and so `hook stop`) also remove it when they finish, in a
+    `finally` that never raises, because the user's plain `pytest` collects mutmut's copy
+    of `tests/` there; the engine itself leaves it for its callers;
   - read `.meta` exit codes, `mutmut-stats.json` and `mutmut show` right after each pass
     of `run` and `recheck` (the next one overwrites them), only for the names requested;
     never use `mutmut results`;

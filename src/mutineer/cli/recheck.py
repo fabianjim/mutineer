@@ -13,7 +13,7 @@ from pathlib import Path
 import typer
 
 from mutineer import gitdiff, state
-from mutineer.cli.run import OutputFormat, emit, make_engine, static_checks
+from mutineer.cli.run import OutputFormat, emit, make_engine, remove_mutants, static_checks
 from mutineer.config import load_config
 from mutineer.errors import MutineerError, NeedsHumanError
 from mutineer.ledger import Ledger, load_disputes
@@ -31,8 +31,15 @@ def recheck(
     ),
 ) -> int:
     """Rerun only the agent's surviving mutants from the last run."""
-    started = time.monotonic()
     root = Path.cwd()
+    try:
+        return _recheck(root, format, output, max_rounds)
+    finally:
+        remove_mutants(root)
+
+
+def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: int | None) -> int:
+    started = time.monotonic()
     config = load_config(root)
     last = state.load(root)
     if last is None:

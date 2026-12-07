@@ -43,7 +43,9 @@ on, verified against mutmut 3.8.1. When upgrading mutmut, check each one again: 
   "Rule tests first").
 - **mutmut copies `tests/` into `mutants/tests/`.** Collecting from the project root picks up
   the copies with ids prefixed `mutants/`. Every pytest run passes `--ignore=mutants`; with
-  it, rule-marker node ids match mutmut's exactly.
+  it, rule-marker node ids match mutmut's exactly. The user's own plain `pytest` collects
+  the copies too (without `testpaths`, it fails on duplicate module names), so `run`,
+  `recheck` and `hook stop` delete `mutants/` when they finish.
 - **mutmut fails on import if it can't guess `source_paths`**, even for `mutmut --version`
   (`FileNotFoundError`). Check the config before calling it.
 

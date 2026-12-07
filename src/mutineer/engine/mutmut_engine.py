@@ -9,7 +9,9 @@ Invariants:
 - **Fresh ``mutants/``.** ``run`` and ``rerun`` delete ``mutants/`` first. mutmut's cache
   keeps test copies, test-to-function maps and mutated files from earlier runs (see "The
   cache" in ``docs/mutmut.md``), and little of it would be reused anyway. Mutineer writes
-  nowhere else (ENGINE-001).
+  nowhere else (ENGINE-001). The engine leaves the tree for its callers; the commands
+  (``run``, ``recheck``, ``hook stop``) remove it when they finish, because the user's own
+  plain ``pytest`` would collect mutmut's copy of ``tests/`` there.
 - **One pass in ``run``**: every mutant of the changed functions against all their
   covering tests, rule tests first in every session but the stats run. A mutant's
   ``"rule"`` result (rule-covered functions only) comes from the same exit code: 40, a
@@ -175,7 +177,7 @@ class MutmutEngine:
             failed, output = self._pytest_baseline(root, cfg)
             return finish(baseline_failed=failed, baseline_output=output if failed else None)
 
-        _wipe_mutants(root)
+        wipe_mutants(root)
         files = changed.files
         one = self._mutmut_run(root, files, functions, cfg.pytest_add_cli_args, rule_first=True)
         if one.kind == "baseline_failed":
@@ -266,7 +268,7 @@ class MutmutEngine:
         if not refs:
             return finish([], baseline_failed=False)
 
-        _wipe_mutants(root)
+        wipe_mutants(root)
         rule_pass = self._mutmut_run(
             root, sorted({r.file for r in refs}), refs, [*cfg.pytest_add_cli_args, *RULE_PASS_ARGS]
         )
@@ -561,7 +563,8 @@ def _marker_json(stdout: str) -> Any:
     return None
 
 
-def _wipe_mutants(root: Path) -> None:
+def wipe_mutants(root: Path) -> None:
+    """Delete ``root/mutants``, whatever kind of entry it is; nothing when it is absent."""
     target = root / "mutants"
     if target.is_symlink() or target.is_file():
         target.unlink()

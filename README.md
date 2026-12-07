@@ -273,6 +273,12 @@ wrong answers across branches and between Mutineer's runs, so Mutineer always
 starts clean. If you keep your own mutmut results in `mutants/`, they will be lost; run
 mutmut and Mutineer in separate checkouts if you need both.
 
+**`run`, `recheck` and `hook stop` also delete `mutants/` when they finish**, whatever
+the outcome, including Ctrl-C. mutmut copies your `tests/` there, and a plain `pytest`
+without `testpaths` would collect both copies and fail. If `pytest` fails collecting
+`mutants/tests/...`, a run was killed before it could clean up: delete `mutants/`, or run
+`mutineer run`.
+
 Your mutmut config (`[tool.mutmut]`, or `[mutmut]` in `setup.cfg`) is never edited: Mutineer sets mutmut's scope in memory. `run`
 runs your rule tests first in each mutant's session; `recheck` adds
 `-p mutineer --mutineer-rule-only` to pytest. Both leave any `-m` of yours
