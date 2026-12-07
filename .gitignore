@@ -12,3 +12,6 @@ dist/
 # Mutineer and mutmut (also written by `mutineer init` in user projects)
 mutants/
 .mutineer/last-run.json
+
+# macOS
+.DS_Store
