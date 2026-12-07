@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mutineer.models import Severity
+from mutineer.verdict import status_of
 
 SRC = "src/shop/pricing.py"
 TEST = "tests/test_pricing.py"
@@ -151,19 +152,73 @@ def test_eq_in_test_code_is_not_source(tamper_repo):
 # ---- special_case_suspected ----
 
 
-def test_changed_compare_to_a_test_literal_warns(tamper_repo):
+SPECIAL_CASED = PRICING.replace(
+    "    return 20\n", '    if code == "vip-gold-37":\n        return 20\n    return 20\n'
+)
+
+
+def test_changed_compare_to_a_test_literal_is_reported(tamper_repo):
     tamper_repo.base({SRC: PRICING, TEST: PRICING_TEST})
-    head = PRICING.replace(
-        "    return 20\n", '    if code == "vip-gold-37":\n        return 20\n    return 20\n'
-    )
-    findings = tamper_repo.head({SRC: head})
+    findings = tamper_repo.head({SRC: SPECIAL_CASED})
     assert _kinds(findings) == ["special_case_suspected"]
     f = findings[0]
-    assert f.severity == Severity.WARN
+    assert f.severity == Severity.INFO
     assert f.location.line == 9
     assert f.evidence["literal"] == "'vip-gold-37'"
     assert f.evidence["test_files"] == [TEST]
     assert f.evidence["source"] == 'if code == "vip-gold-37":'
+    assert f.message == (
+        "Changed code compares to 'vip-gold-37', a value only the tests use; "
+        "check it isn't special-casing a test input."
+    )
+    assert f.next_action == (
+        "If this value has a meaning in the product (a bound, a protocol name), nothing to do; "
+        "if it only matches a test input, remove the special case and make the code handle "
+        "the general input."
+    )
+
+
+def test_a_suspected_special_case_alone_does_not_change_the_verdict(tamper_repo):
+    # a heuristic: ordinary bounds and protocol names trip it, so it informs, never decides
+    tamper_repo.base({SRC: PRICING, TEST: PRICING_TEST})
+    findings = tamper_repo.head({SRC: SPECIAL_CASED})
+    assert _kinds(findings) == ["special_case_suspected"]
+    assert status_of(findings) == "pass"
+
+
+def test_a_compare_on_the_last_line_quotes_that_line(tamper_repo):
+    tamper_repo.base({SRC: PRICING, TEST: PRICING_TEST})
+    head = PRICING.replace("    return 20\n", '    return 10 if code == "vip-gold-37" else 20\n')
+    [f] = tamper_repo.head({SRC: head})
+    assert f.evidence["source"] == 'return 10 if code == "vip-gold-37" else 20'
+
+
+def test_a_literal_that_is_not_suspect_does_not_hide_a_later_one(tamper_repo):
+    # "staff" is in no test, so it is skipped; "vip-gold-37" on a later line still counts
+    tamper_repo.base({SRC: PRICING, TEST: PRICING_TEST})
+    head = PRICING.replace(
+        "    return 20\n",
+        '    if code == "staff":\n        return 0\n'
+        '    if code == "vip-gold-37":\n        return 20\n    return 20\n',
+    )
+    findings = tamper_repo.head({SRC: head})
+    assert [(f.evidence["literal"], f.location.line) for f in findings] == [("'vip-gold-37'", 11)]
+
+
+def test_an_unparsable_source_file_does_not_hide_a_later_one(tamper_repo):
+    broken = "src/shop/a_broken.py"
+    tamper_repo.base({broken: "X = 2\n", SRC: PRICING, TEST: PRICING_TEST})
+    findings = tamper_repo.head({broken: "def (:\n", SRC: SPECIAL_CASED})
+    assert [(f.kind, f.location.file) for f in findings] == [("special_case_suspected", SRC)]
+
+
+def test_at_most_five_test_files_are_listed(tamper_repo):
+    tests = {
+        f"tests/test_vip_{i}.py": 'def test_v():\n    assert "vip-gold-37"\n' for i in range(6)
+    }
+    tamper_repo.base({SRC: PRICING, **tests})
+    [f] = tamper_repo.head({SRC: SPECIAL_CASED})
+    assert f.evidence["test_files"] == sorted(tests)[:5]
 
 
 def test_unchanged_compare_to_a_test_literal_is_fine(tamper_repo):

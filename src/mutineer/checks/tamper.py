@@ -639,6 +639,9 @@ def _special_cases(
     anywhere (changed lines included, see ``_known_source_literals``), is a known domain
     value (a status string, a file name), not a test input being special-cased, so it is
     not reported. One finding per file and literal.
+
+    The finding is INFO: ordinary bounds and protocol names still trip the heuristic, so it
+    is shown for a human to check and never decides the verdict.
     """
     changed_lines = {
         cf.path: {n for h in cf.hunks for n in range(h.start, h.start + h.length)} for cf in files
@@ -647,7 +650,7 @@ def _special_cases(
     for cf in files:
         text = _read_head(root, cf.path)
         tree = _parse(text)
-        if tree is None or text is None or not changed_lines[cf.path]:
+        if tree is None or text is None:
             continue
         by_literal: dict[tuple[str, object], list[int]] = {}
         for line, literal in _changed_literal_compares(tree, changed_lines[cf.path]):
@@ -668,7 +671,7 @@ def _special_cases(
             yield Finding(
                 check="tamper",
                 kind="special_case_suspected",
-                severity=Severity.WARN,
+                severity=Severity.INFO,
                 audience=Audience.HUMAN,
                 location=Location(file=cf.path, line=first),
                 message=(
@@ -678,9 +681,14 @@ def _special_cases(
                 evidence={
                     "literal": repr(literal),
                     "lines": at,
-                    "source": lines[first - 1].strip() if first <= len(lines) else "",
+                    "source": lines[first - 1].strip(),
                     "test_files": sorted(where)[:5],
                 },
+                next_action=(
+                    "If this value has a meaning in the product (a bound, a protocol name), "
+                    "nothing to do; if it only matches a test input, remove the special case "
+                    "and make the code handle the general input."
+                ),
             )
 
 
