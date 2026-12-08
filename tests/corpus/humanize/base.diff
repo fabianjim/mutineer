@@ -1,0 +1,143 @@
+diff --git a/.gitignore b/.gitignore
+index 7ab546c..a8584cf 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -157,3 +157,5 @@ cython_debug/
+ 
+ # hatch-vcs
+ src/*/_version.py
++mutants/
++.mutineer/last-run.json
+diff --git a/.mutineer/proposals.toml b/.mutineer/proposals.toml
+new file mode 100644
+index 0000000..9a7c858
+--- /dev/null
++++ b/.mutineer/proposals.toml
+@@ -0,0 +1,4 @@
++# Rules proposed with `mutineer rules propose`. A human accepts one with
++# `mutineer rules accept <id>` or drops it with `mutineer rules reject <id>`.
++# Mutineer rewrites this file; comments are not kept.
++version = 1
+diff --git a/.mutineer/rules.toml b/.mutineer/rules.toml
+new file mode 100644
+index 0000000..666e128
+--- /dev/null
++++ b/.mutineer/rules.toml
+@@ -0,0 +1,46 @@
++# Mutineer rules: the behaviour this project promises.
++#
++# Each rule is a [[rule]] table:
++#   id        - uppercase prefix, a dash and 3+ digits, e.g. SHIP-003
++#   statement - the promise, in one sentence
++#   seam      - optional: dotted path to the public entry point that delivers it
++#   status    - "active" (default) or "retired"
++#
++# Link a test to a rule with @pytest.mark.rule("SHIP-003"). The mark also works on a
++# class or in a module's pytestmark, and takes several ids.
++#
++# Never delete a rule: set status = "retired" instead. `mutineer rules check` lists
++# each rule's tests.
++#
++# Add rules with `mutineer rules propose` (agent), then `mutineer rules accept` (human).
++version = 1
++
++# [[rule]]
++# id = "SHIP-003"
++# statement = "Orders of $50 or more ship free"
++# seam = "shop.shipping.quote"
++
++[[rule]]
++id = "NUM-001"
++statement = "metric() renders a value with an SI prefix and the requested number of significant digits"
++seam = "humanize.number.metric"
++
++[[rule]]
++id = "NUM-002"
++statement = "intword() turns large integers into words like '1.2 million'"
++seam = "humanize.number.intword"
++
++[[rule]]
++id = "NUM-003"
++statement = "intcomma() inserts thousands separators into integers and numeric strings"
++seam = "humanize.number.intcomma"
++
++[[rule]]
++id = "LIST-001"
++statement = "natural_list() joins items as 'a, b and c'"
++seam = "humanize.lists.natural_list"
++
++[[rule]]
++id = "TIME-001"
++statement = "naturaldelta() describes a timedelta or seconds in words, like '2 hours'"
++seam = "humanize.time.naturaldelta"
+diff --git a/pyproject.toml b/pyproject.toml
+index b277739..e758b98 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -116,3 +116,8 @@ report.exclude_also = [
+   # Don't complain if non-runnable code isn't run:
+   "if __name__ == .__main__.:",
+ ]
++
++[tool.mutmut]
++source_paths = [ "src/humanize" ]
++pytest_add_cli_args_test_selection = [ "tests/" ]
++pytest_add_cli_args = [ "--benchmark-disable" ]
+diff --git a/tests/test_lists.py b/tests/test_lists.py
+index cc514f3..e6c6423 100644
+--- a/tests/test_lists.py
++++ b/tests/test_lists.py
+@@ -5,6 +5,7 @@ import pytest
+ import humanize
+ 
+ 
++@pytest.mark.rule("LIST-001")
+ @pytest.mark.parametrize(
+     "test_args, expected",
+     [
+diff --git a/tests/test_number.py b/tests/test_number.py
+index 78639c3..f94d0b8 100644
+--- a/tests/test_number.py
++++ b/tests/test_number.py
+@@ -38,6 +38,7 @@ def test_ordinal(test_input: str, expected: str) -> None:
+     assert humanize.ordinal(test_input) == expected
+ 
+ 
++@pytest.mark.rule("NUM-003")
+ @pytest.mark.parametrize(
+     "test_args, expected",
+     [
+@@ -83,11 +84,13 @@ def test_intcomma(
+     assert humanize.intcomma(*test_args) == expected
+ 
+ 
++@pytest.mark.rule("NUM-002")
+ def test_intword_powers() -> None:
+     # make sure that powers & human_powers have the same number of items
+     assert len(number.powers) == len(number.human_powers)
+ 
+ 
++@pytest.mark.rule("NUM-002")
+ @pytest.mark.parametrize(
+     "test_args, expected",
+     [
+@@ -244,6 +247,7 @@ def test_clamp(test_args: list[typing.Any], expected: str) -> None:
+     assert humanize.clamp(*test_args) == expected
+ 
+ 
++@pytest.mark.rule("NUM-001")
+ @pytest.mark.parametrize(
+     "test_args, expected",
+     [
+diff --git a/tests/test_time.py b/tests/test_time.py
+index 7699770..2a9863f 100644
+--- a/tests/test_time.py
++++ b/tests/test_time.py
+@@ -89,6 +89,7 @@ def test_naturaldelta_nomonths(test_input: dt.timedelta, expected: str) -> None:
+     assert humanize.naturaldelta(test_input, months=False) == expected
+ 
+ 
++@pytest.mark.rule("TIME-001")
+ @pytest.mark.parametrize(
+     "test_input, expected",
+     [

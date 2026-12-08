@@ -1,0 +1,1017 @@
+diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py
+index 5d3d64a9..e6c7366d 100644
+--- a/src/marshmallow/fields.py
++++ b/src/marshmallow/fields.py
+@@ -82,6 +82,10 @@ __all__ = [
+ ]
+ 
+ _InternalT = typing.TypeVar("_InternalT")
++_ProcessorT = typing.TypeVar(
++    "_ProcessorT",
++    bound=types.PostLoadCallable | types.PreLoadCallable | types.Validator,
++)
+ 
+ 
+ class _BaseFieldKwargs(typing.TypedDict, total=False):
+@@ -90,11 +94,13 @@ class _BaseFieldKwargs(typing.TypedDict, total=False):
+     data_key: str | None
+     attribute: str | None
+     validate: types.Validator | typing.Iterable[types.Validator] | None
++    pre_load: types.PreLoadCallable | typing.Iterable[types.PreLoadCallable] | None
++    post_load: types.PostLoadCallable | typing.Iterable[types.PostLoadCallable] | None
+     required: bool
+     allow_none: bool | None
+     load_only: bool
+     dump_only: bool
+-    error_messages: dict[str, str] | None
++    error_messages: types.ErrorMessages | None
+     metadata: typing.Mapping[str, typing.Any] | None
+ 
+ 
+@@ -135,6 +141,12 @@ class Field(typing.Generic[_InternalT]):
+         during deserialization. Validator takes a field's input value as
+         its only parameter and returns a boolean.
+         If it returns `False`, an :exc:`ValidationError` is raised.
++    :param pre_load: Callable or collection of callables that are applied to the
++        raw input value before deserialization. Each callable receives the value
++        and returns a transformed value.
++    :param post_load: Callable or collection of callables that are applied to the
++        deserialized value after validation. Each callable receives the value
++        and returns a transformed value.
+     :param required: Raise a :exc:`ValidationError` if the field value
+         is not supplied during deserialization.
+     :param allow_none: Set this to `True` if `None` should be considered a valid value during
+@@ -159,6 +171,8 @@ class Field(typing.Generic[_InternalT]):
+         Use `Raw <marshmallow.fields.Raw>` or another `Field <marshmallow.fields.Field>` subclass instead.
+     .. versionchanged:: 4.0.0
+         Remove ``context`` property.
++    .. versionchanged:: 4.3.0
++        Add ``pre_load`` and ``post_load``.
+     """
+ 
+     # Some fields, such as Method fields and Function fields, are not expected
+@@ -169,7 +183,7 @@ class Field(typing.Generic[_InternalT]):
+     #: Default error messages for various kinds of errors. The keys in this dictionary
+     #: are passed to `Field.make_error`. The values are error messages passed to
+     #: :exc:`marshmallow.exceptions.ValidationError`.
+-    default_error_messages: dict[str, str] = {
++    default_error_messages: types.ErrorMessages = {
+         "required": "Missing data for required field.",
+         "null": "Field may not be null.",
+         "validator_failed": "Invalid value.",
+@@ -183,11 +197,17 @@ class Field(typing.Generic[_InternalT]):
+         data_key: str | None = None,
+         attribute: str | None = None,
+         validate: types.Validator | typing.Iterable[types.Validator] | None = None,
++        pre_load: (
++            types.PreLoadCallable | typing.Iterable[types.PreLoadCallable] | None
++        ) = None,
++        post_load: (
++            types.PostLoadCallable | typing.Iterable[types.PostLoadCallable] | None
++        ) = None,
+         required: bool = False,
+         allow_none: bool | None = None,
+         load_only: bool = False,
+         dump_only: bool = False,
+-        error_messages: dict[str, str] | None = None,
++        error_messages: types.ErrorMessages | None = None,
+         metadata: typing.Mapping[str, typing.Any] | None = None,
+     ) -> None:
+         self.dump_default = dump_default
+@@ -196,17 +216,9 @@ class Field(typing.Generic[_InternalT]):
+         self.attribute = attribute
+         self.data_key = data_key
+         self.validate = validate
+-        if validate is None:
+-            self.validators = []
+-        elif callable(validate):
+-            self.validators = [validate]
+-        elif utils.is_iterable_but_not_string(validate):
+-            self.validators = list(validate)
+-        else:
+-            raise ValueError(
+-                "The 'validate' parameter must be a callable "
+-                "or a collection of callables."
+-            )
++        self.validators = self._normalize_processors(validate, param="validate")
++        self.pre_load = self._normalize_processors(pre_load, param="pre_load")
++        self.post_load = self._normalize_processors(post_load, param="post_load")
+ 
+         # If allow_none is None and load_default is None
+         # None should be considered valid by default
+@@ -220,7 +232,7 @@ class Field(typing.Generic[_InternalT]):
+         metadata = metadata or {}
+         self.metadata = metadata
+         # Collect default error message from self and parent classes
+-        messages: dict[str, str] = {}
++        messages: types.ErrorMessages = {}
+         for cls in reversed(self.__class__.__mro__):
+             messages.update(getattr(cls, "default_error_messages", {}))
+         messages.update(error_messages or {})
+@@ -369,10 +381,21 @@ class Field(typing.Generic[_InternalT]):
+         if value is missing_:
+             _miss = self.load_default
+             return _miss() if callable(_miss) else _miss
++
++        # Apply pre_load functions
++        for func in self.pre_load:
++            value = func(value)
++
+         if self.allow_none and value is None:
+             return None
++
+         output = self._deserialize(value, attr, data, **kwargs)
++        # Apply validators
+         self._validate(output)
++
++        # Apply post_load functions
++        for func in self.post_load:
++            output = func(output)
+         return output
+ 
+     # Methods for concrete classes to override.
+@@ -433,6 +456,22 @@ class Field(typing.Generic[_InternalT]):
+         """
+         return value
+ 
++    @staticmethod
++    def _normalize_processors(
++        processors: _ProcessorT | typing.Iterable[_ProcessorT] | None,
++        *,
++        param: str,
++    ) -> list[_ProcessorT]:
++        if processors is None:
++            return []
++        if callable(processors):
++            return [processors]
++        if utils.is_iterable_but_not_string(processors):
++            return list(processors)
++        raise ValueError(
++            f"The '{param}' parameter must be a callable or an iterable of callables."
++        )
++
+ 
+ class Raw(Field[typing.Any]):
+     """Field that applies no formatting."""
+@@ -500,7 +539,7 @@ class Nested(Field):
+             | SchemaMeta
+             | str
+             | dict[str, Field]
+-            | typing.Callable[[], Schema | SchemaMeta | dict[str, Field]]
++            | typing.Callable[[], Schema | SchemaMeta | str | dict[str, Field]]
+         ),
+         *,
+         only: types.StrSequenceOrSet | None = None,
+@@ -528,12 +567,12 @@ class Nested(Field):
+     def schema(self) -> Schema:
+         """The nested Schema object."""
+         if not self._schema:
+-            if callable(self.nested) and not isinstance(self.nested, type):
+-                nested = self.nested()
+-            else:
+-                nested = typing.cast("Schema", self.nested)
+             # defer the import of `marshmallow.schema` to avoid circular imports
+-            from marshmallow.schema import Schema  # noqa: PLC0415
++            from marshmallow.schema import Schema, SchemaMeta  # noqa: PLC0415
++
++            nested = self.nested
++            if callable(nested) and not isinstance(nested, SchemaMeta):
++                nested = nested()
+ 
+             if isinstance(nested, dict):
+                 nested = Schema.from_dict(nested)
+@@ -781,7 +820,7 @@ class Tuple(Field[tuple]):
+ 
+     def __init__(
+         self,
+-        tuple_fields: typing.Iterable[Field] | typing.Iterable[type[Field]],
++        tuple_fields: typing.Iterable[Field | type[Field]],
+         **kwargs: Unpack[_BaseFieldKwargs],
+     ):
+         super().__init__(**kwargs)
+@@ -907,8 +946,11 @@ class UUID(Field[uuid.UUID]):
+ _NumT = typing.TypeVar("_NumT")
+ 
+ 
+-class Number(Field[_NumT]):
+-    """Base class for number fields. This class should not be used within schemas.
++class Number(Field[_NumT], metaclass=abc.ABCMeta):
++    """Abstract base class for number fields.
++
++    Use `Integer <marshmallow.fields.Integer>`, `Float <marshmallow.fields.Float>`,
++    or `Decimal <marshmallow.fields.Decimal>` within schemas.
+ 
+     :param as_string: If `True`, format the serialized value as a string.
+     :param kwargs: The same keyword arguments that :class:`Field` receives.
+@@ -918,7 +960,9 @@ class Number(Field[_NumT]):
+         Use `Integer <marshmallow.fields.Integer>`, `Float <marshmallow.fields.Float>`, or `Decimal <marshmallow.fields.Decimal>` instead.
+     """
+ 
+-    num_type: type[_NumT]
++    @property
++    @abc.abstractmethod
++    def num_type(self) -> type[_NumT]: ...
+ 
+     #: Default error messages.
+     default_error_messages = {
+@@ -1544,8 +1588,10 @@ class TimeDelta(Field[dt.timedelta]):
+ _MappingT = typing.TypeVar("_MappingT", bound=_Mapping)
+ 
+ 
+-class Mapping(Field[_MappingT]):
+-    """An abstract class for objects with key-value pairs. This class should not be used within schemas.
++class Mapping(Field[_MappingT], metaclass=abc.ABCMeta):
++    """Abstract base class for objects with key-value pairs.
++
++    Use `Dict <marshmallow.fields.Dict>` within schemas.
+ 
+     :param keys: A field class or instance for dict keys.
+     :param values: A field class or instance for dict values.
+@@ -1561,7 +1607,9 @@ class Mapping(Field[_MappingT]):
+         Use `Dict <marshmallow.fields.Dict>` instead.
+     """
+ 
+-    mapping_type: type[_MappingT]
++    @property
++    @abc.abstractmethod
++    def mapping_type(self) -> type[_MappingT]: ...
+ 
+     #: Default error messages.
+     default_error_messages = {"invalid": "Not a valid mapping type."}
+@@ -1723,6 +1771,8 @@ class Url(String):
+         self.absolute = absolute
+         self.require_tld = require_tld
+         # Insert validation into self.validators so that multiple errors can be stored.
++        if not isinstance(self.error_messages["invalid"], str):
++            raise ValueError('"invalid" error message must be a string.')
+         validator = validate.URL(
+             relative=self.relative,
+             absolute=self.absolute,
+@@ -1746,6 +1796,8 @@ class Email(String):
+     def __init__(self, **kwargs: Unpack[_BaseFieldKwargs]) -> None:
+         super().__init__(**kwargs)
+         # Insert validation into self.validators so that multiple errors can be stored.
++        if not isinstance(self.error_messages["invalid"], str):
++            raise ValueError('"invalid" error message must be a string.')
+         validator = validate.Email(error=self.error_messages["invalid"])
+         self.validators.insert(0, validator)
+ 
+@@ -1938,9 +1990,10 @@ class Enum(Field[_EnumT]):
+             except ValueError as error:
+                 raise self.make_error("unknown", choices=self.choices_text) from error
+         try:
+-            return getattr(self.enum, val)
+-        except AttributeError as error:
++            ret = self.enum[val]
++        except KeyError as error:
+             raise self.make_error("unknown", choices=self.choices_text) from error
++        return ret
+ 
+ 
+ class Method(Field):
+@@ -2069,6 +2122,16 @@ class Constant(Field[_ContantT]):
+         self.constant = constant
+         self.load_default = constant
+         self.dump_default = constant
++        # If allow_none was not explicitly provided and the constant is None,
++        # None should be considered valid (mirrors Field.__init__ logic).
++        if kwargs.get("allow_none") is None and constant is None:
++            self.allow_none = True
++
++    def _validate_missing(self, value):
++        # Omit check for value is missing_
++        # Below is just a paranoid check
++        if value is None and not self.allow_none:
++            raise self.make_error("null")
+ 
+     def _serialize(self, value, *args, **kwargs) -> _ContantT:
+         return self.constant
+diff --git a/src/marshmallow/schema.py b/src/marshmallow/schema.py
+index a58180c5..24efa902 100644
+--- a/src/marshmallow/schema.py
++++ b/src/marshmallow/schema.py
+@@ -8,6 +8,7 @@ import datetime as dt
+ import decimal
+ import functools
+ import inspect
++import ipaddress
+ import json
+ import operator
+ import typing
+@@ -290,6 +291,10 @@ class Schema(metaclass=SchemaMeta):
+         dt.date: ma_fields.Date,
+         dt.timedelta: ma_fields.TimeDelta,
+         decimal.Decimal: ma_fields.Decimal,
++        ipaddress.IPv4Address: ma_fields.IPv4,
++        ipaddress.IPv6Address: ma_fields.IPv6,
++        ipaddress.IPv4Interface: ma_fields.IPv4Interface,
++        ipaddress.IPv6Interface: ma_fields.IPv6Interface,
+     }
+     #: Overrides for default schema-level error messages
+     error_messages: dict[str, str] = {}
+@@ -388,7 +393,7 @@ class Schema(metaclass=SchemaMeta):
+         load_only: typing.ClassVar[tuple[str, ...] | list[str]]
+         """Fields to exclude from serialized results"""
+         dump_only: typing.ClassVar[tuple[str, ...] | list[str]]
+-        """Fields to exclude from serialized results"""
++        """Fields to exclude from deserialized results"""
+         unknown: typing.ClassVar[types.UnknownOption]
+         """Whether to exclude, include, or raise an error for unknown fields in the data.
+         Use `EXCLUDE`, `INCLUDE` or `RAISE`.
+@@ -654,7 +659,7 @@ class Schema(metaclass=SchemaMeta):
+                 d_kwargs = {}
+                 # Allow partial loading of nested schemas.
+                 if partial_is_collection:
+-                    prefix = field_name + "."
++                    prefix = attr_name + "."
+                     len_prefix = len(prefix)
+                     sub_partial = [
+                         f[len_prefix:] for f in partial if f.startswith(prefix)
+diff --git a/src/marshmallow/types.py b/src/marshmallow/types.py
+index 4c5d98da..43661cc9 100644
+--- a/src/marshmallow/types.py
++++ b/src/marshmallow/types.py
+@@ -9,15 +9,28 @@ from __future__ import annotations
+ 
+ import typing
+ 
++T = typing.TypeVar("T")
++
+ #: A type that can be either a sequence of strings or a set of strings
+ StrSequenceOrSet: typing.TypeAlias = typing.Sequence[str] | typing.AbstractSet[str]
+ 
+ #: Type for validator functions
+ Validator: typing.TypeAlias = typing.Callable[[typing.Any], typing.Any]
+ 
++#: Type for a single error message value, which can be a string, list, or dict
++ErrorMessageValue: typing.TypeAlias = str | list | dict
++
++#: Type for error_messages dictionaries passed to fields
++ErrorMessages: typing.TypeAlias = dict[str, ErrorMessageValue]
++
+ #: A valid option for the ``unknown`` schema option and argument
+ UnknownOption: typing.TypeAlias = typing.Literal["exclude", "include", "raise"]
+ 
++#: Type for field-level pre-load functions
++PreLoadCallable = typing.Callable[[typing.Any], typing.Any]
++#: Type for field-level post-load functions
++PostLoadCallable = typing.Callable[[T], T]
++
+ 
+ class SchemaValidator(typing.Protocol):
+     def __call__(
+diff --git a/src/marshmallow/utils.py b/src/marshmallow/utils.py
+index ee24e5e5..bda3c06f 100644
+--- a/src/marshmallow/utils.py
++++ b/src/marshmallow/utils.py
+@@ -55,6 +55,8 @@ def from_timestamp(value: typing.Any) -> dt.datetime:
+ 
+ 
+ def from_timestamp_ms(value: typing.Any) -> dt.datetime:
++    if value is True or value is False:
++        raise ValueError("Not a valid POSIX timestamp")
+     value = float(value)
+     return from_timestamp(value / 1000)
+ 
+diff --git a/src/marshmallow/validate.py b/src/marshmallow/validate.py
+index 5d36519a..3463a474 100644
+--- a/src/marshmallow/validate.py
++++ b/src/marshmallow/validate.py
+@@ -5,7 +5,6 @@ from __future__ import annotations
+ import re
+ import typing
+ from abc import ABC, abstractmethod
+-from itertools import zip_longest
+ from operator import attrgetter
+ 
+ from marshmallow.exceptions import ValidationError
+@@ -14,6 +13,7 @@ if typing.TYPE_CHECKING:
+     from marshmallow import types
+ 
+ _T = typing.TypeVar("_T")
++_UNICODE_LETTERS = "\u00a1-\uffff"
+ 
+ 
+ class Validator(ABC):
+@@ -99,17 +99,28 @@ class URL(Validator):
+ 
+     class RegexMemoizer:
+         def __init__(self):
+-            self._memoized = {}
++            self._memoized: dict[tuple[bool, bool, bool], re.Pattern[str]] = {}
+ 
+         def _regex_generator(
+             self, *, relative: bool, absolute: bool, require_tld: bool
+-        ) -> typing.Pattern:
++        ) -> re.Pattern[str]:
+             hostname_variants = [
+-                # a normal domain name, expressed in [A-Z0-9] chars with hyphens allowed only in the middle
++                # a normal domain name, expressed in [A-Z0-9] chars (plus unicode letters)
++                # with hyphens allowed only in the middle
+                 # note that the regex will be compiled with IGNORECASE, so these are upper and lowercase chars
+                 (
+-                    r"(?:[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?\.)+"
+-                    r"(?:[A-Z]{2,6}\.?|[A-Z0-9-]{2,}\.?)"
++                    r"(?:[A-Z0-9"
++                    + _UNICODE_LETTERS
++                    + r"](?:[A-Z0-9"
++                    + _UNICODE_LETTERS
++                    + r"-]{0,61}[A-Z0-9"
++                    + _UNICODE_LETTERS
++                    + r"])?\.)+"
++                    r"(?:[A-Z"
++                    + _UNICODE_LETTERS
++                    + r"]{2,6}\.?|[A-Z0-9"
++                    + _UNICODE_LETTERS
++                    + r"-]{2,}\.?)"
+                 ),
+                 # or the special string 'localhost'
+                 r"localhost",
+@@ -120,7 +131,15 @@ class URL(Validator):
+             ]
+             if not require_tld:
+                 # allow dotless hostnames
+-                hostname_variants.append(r"(?:[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?\.?)")
++                hostname_variants.append(
++                    r"(?:[A-Z0-9"
++                    + _UNICODE_LETTERS
++                    + r"](?:[A-Z0-9"
++                    + _UNICODE_LETTERS
++                    + r"-]{0,61}[A-Z0-9"
++                    + _UNICODE_LETTERS
++                    + r"])?\.?)"
++                )
+ 
+             absolute_part = "".join(
+                 (
+@@ -157,7 +176,7 @@ class URL(Validator):
+ 
+         def __call__(
+             self, *, relative: bool, absolute: bool, require_tld: bool
+-        ) -> typing.Pattern:
++        ) -> re.Pattern[str]:
+             key = (relative, absolute, require_tld)
+             if key not in self._memoized:
+                 self._memoized[key] = self._regex_generator(
+@@ -193,7 +212,7 @@ class URL(Validator):
+     def _repr_args(self) -> str:
+         return f"relative={self.relative!r}, absolute={self.absolute!r}"
+ 
+-    def _format_error(self, value) -> str:
++    def _format_error(self, value: str) -> str:
+         return self.error.format(input=value)
+ 
+     def __call__(self, value: str) -> str:
+@@ -204,7 +223,7 @@ class URL(Validator):
+         # Check first if the scheme is valid
+         scheme = None
+         if "://" in value:
+-            scheme = value.split("://")[0].lower()
++            scheme = value.split("://", maxsplit=1)[0].lower()
+             if scheme not in self.schemes:
+                 raise ValidationError(message)
+ 
+@@ -214,8 +233,8 @@ class URL(Validator):
+ 
+         # Hostname is optional for file URLS. If absent it means `localhost`.
+         # Fill it in for the validation if needed
+-        if scheme == "file" and value.startswith("file:///"):
+-            matched = regex.search(value.replace("file:///", "file://localhost/", 1))
++        if scheme == "file" and value.lower().startswith("file:///"):
++            matched = regex.search("file://localhost/" + value[8:])
+         else:
+             matched = regex.search(value)
+ 
+@@ -242,8 +261,11 @@ class Email(Validator):
+ 
+     DOMAIN_REGEX = re.compile(
+         # domain
+-        r"(?:[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?\.)+"
+-        r"(?:[A-Z]{2,6}|[A-Z0-9-]{2,})\Z"
++        r"(?:[A-Z0-9" + _UNICODE_LETTERS + r"]"
++        r"(?:[A-Z0-9" + _UNICODE_LETTERS + r"-]{0,61}"
++        r"[A-Z0-9" + _UNICODE_LETTERS + r"])?\.)+"
++        r"(?:[A-Z" + _UNICODE_LETTERS + r"]{2,6}"
++        r"|[A-Z0-9" + _UNICODE_LETTERS + r"-]{2,})\Z"
+         # literal form, ipv4 address (SMTP 4.1.3)
+         r"|^\[(25[0-5]|2[0-4]\d|[0-1]?\d?\d)"
+         r"(\.(25[0-5]|2[0-4]\d|[0-1]?\d?\d)){3}\]\Z",
+@@ -273,13 +295,6 @@ class Email(Validator):
+ 
+         if domain_part not in self.DOMAIN_WHITELIST:
+             if not self.DOMAIN_REGEX.match(domain_part):
+-                try:
+-                    domain_part = domain_part.encode("idna").decode("ascii")
+-                except UnicodeError:
+-                    pass
+-                else:
+-                    if self.DOMAIN_REGEX.match(domain_part):
+-                        return value
+                 raise ValidationError(message)
+ 
+         return value
+@@ -315,8 +330,8 @@ class Range(Validator):
+ 
+     def __init__(
+         self,
+-        min=None,  # noqa: A002
+-        max=None,  # noqa: A002
++        min: typing.Any = None,  # noqa: A002
++        max: typing.Any = None,  # noqa: A002
+         *,
+         min_inclusive: bool = True,
+         max_inclusive: bool = True,
+@@ -477,7 +492,7 @@ class Regexp(Validator):
+ 
+     def __init__(
+         self,
+-        regex: str | bytes | typing.Pattern,
++        regex: str | bytes | re.Pattern[str] | re.Pattern[bytes],
+         flags: int = 0,
+         *,
+         error: str | None = None,
+@@ -558,7 +573,7 @@ class NoneOf(Validator):
+     def _repr_args(self) -> str:
+         return f"iterable={self.iterable!r}"
+ 
+-    def _format_error(self, value) -> str:
++    def _format_error(self, value: typing.Any) -> str:
+         return self.error.format(input=value, values=self.values_text)
+ 
+     def __call__(self, value: typing.Any) -> typing.Any:
+@@ -598,7 +613,7 @@ class OneOf(Validator):
+     def _repr_args(self) -> str:
+         return f"choices={self.choices!r}, labels={self.labels!r}"
+ 
+-    def _format_error(self, value) -> str:
++    def _format_error(self, value: typing.Any) -> str:
+         return self.error.format(
+             input=value, choices=self.choices_text, labels=self.labels_text
+         )
+@@ -626,9 +641,17 @@ class OneOf(Validator):
+             of an attribute of the choice objects. Defaults to `str()`.
+         """
+         valuegetter = valuegetter if callable(valuegetter) else attrgetter(valuegetter)
+-        pairs = zip_longest(self.choices, self.labels, fillvalue="")
++        choices = tuple(self.choices)
++        labels = tuple(self.labels)
++        # Pad labels with empty strings if fewer than choices, truncate if more
++        padded_labels = labels[: len(choices)] + ("",) * max(
++            0, len(choices) - len(labels)
++        )
+ 
+-        return ((valuegetter(choice), label) for choice, label in pairs)
++        return (
++            (valuegetter(choice), label)
++            for choice, label in zip(choices, padded_labels, strict=True)
++        )
+ 
+ 
+ class ContainsOnly(OneOf):
+@@ -649,7 +672,7 @@ class ContainsOnly(OneOf):
+ 
+     default_message = "One or more of the choices you made was not in: {choices}."
+ 
+-    def _format_error(self, value) -> str:
++    def _format_error(self, value: typing.Sequence[typing.Any]) -> str:
+         value_text = ", ".join(str(val) for val in value)
+         return super()._format_error(value_text)
+ 
+@@ -674,7 +697,7 @@ class ContainsNoneOf(NoneOf):
+ 
+     default_message = "One or more of the choices you made was in: {values}."
+ 
+-    def _format_error(self, value) -> str:
++    def _format_error(self, value: typing.Sequence[typing.Any]) -> str:
+         value_text = ", ".join(str(val) for val in value)
+         return super()._format_error(value_text)
+ 
+diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py
+index f3300b04..075cbeb2 100644
+--- a/tests/test_deserialization.py
++++ b/tests/test_deserialization.py
+@@ -3,6 +3,7 @@ import datetime as dt
+ import decimal
+ import ipaddress
+ import math
++import typing
+ import uuid
+ from unittest.mock import patch
+ 
+@@ -589,6 +590,13 @@ class TestFieldDeserialization:
+         expected_aware = expected.replace(tzinfo=central)
+         assert field.deserialize(value) == expected_aware
+ 
++    @pytest.mark.parametrize("fmt", ["timestamp", "timestamp_ms"])
++    @pytest.mark.parametrize("in_value", [True, False])
++    def test_boolean_timestamp_field_deserialization(self, fmt, in_value):
++        field = fields.DateTime(format=fmt)
++        with pytest.raises(ValidationError, match="Not a valid datetime."):
++            field.deserialize(in_value)
++
+     @pytest.mark.rule("TIME-001")
+     @pytest.mark.parametrize("fmt", ["timestamp", "timestamp_ms"])
+     @pytest.mark.parametrize(
+@@ -1201,6 +1209,14 @@ class TestFieldDeserialization:
+         ):
+             field.deserialize("dummy")
+ 
++    @pytest.mark.parametrize("non_member", ["mro", "__class__", "__members__"])
++    def test_enum_field_by_symbol_rejects_non_member_attributes(self, non_member):
++        field = fields.Enum(GenderEnum)
++        with pytest.raises(
++            ValidationError, match="Must be one of: male, female, non_binary."
++        ):
++            field.deserialize(non_member)
++
+     @pytest.mark.rule("ENUM-001")
+     def test_enum_field_by_symbol_not_string(self):
+         field = fields.Enum(GenderEnum)
+@@ -1421,6 +1437,23 @@ class TestFieldDeserialization:
+         assert sch.load({})["foo"] == 42
+         assert sch.load({"foo": 24})["foo"] == 42
+ 
++    def test_constant_none_allows_none_value(self):
++        class MySchema(Schema):
++            foo = fields.Constant(None)
++
++        sch = MySchema()
++        assert sch.load({"foo": None})["foo"] is None
++        assert sch.load({})["foo"] is None
++        assert sch.load({"foo": "ignored"})["foo"] is None
++
++    def test_constant_with_required(self):
++        class MySchema(Schema):
++            foo = fields.Constant(42, required=True)
++
++        sch = MySchema()
++        assert sch.load({})["foo"] == 42
++        assert sch.load({"foo": 99})["foo"] == 42
++
+     def test_field_deserialization_with_user_validator_function(self):
+         field = fields.String(validate=predicate(lambda s: s.lower() == "valid"))
+         assert field.deserialize("Valid") == "Valid"
+@@ -2298,6 +2331,26 @@ class TestValidation:
+         with pytest.raises(ValidationError):
+             SchemaB().load({"z": {"x": 0}})
+ 
++    def test_nested_partial_tuple_with_data_key(self):
++        class AddressSchema(Schema):
++            zip_code = fields.String(required=True)
++            city = fields.String(required=True)
++
++        class PersonSchema(Schema):
++            address = fields.Nested(
++                AddressSchema, data_key="homeAddress", required=True
++            )
++
++        data = {"homeAddress": {"city": "Springfield"}}
++        # partial uses attr_name ("address.zip_code"), not data_key
++        result = PersonSchema().load(data, partial=("address.zip_code",))
++        assert result["address"]["city"] == "Springfield"
++        assert "zip_code" not in result["address"]
++        # Without partial, it should fail on the missing required field
++        with pytest.raises(ValidationError) as excinfo:
++            PersonSchema().load(data)
++        assert "zip_code" in excinfo.value.messages["homeAddress"]
++
+ 
+ @pytest.mark.parametrize("FieldClass", ALL_FIELDS)
+ def test_required_field_failure(FieldClass):
+@@ -2319,7 +2372,9 @@ def test_required_field_failure(FieldClass):
+         ["first error", "second error"],
+     ],
+ )
+-def test_required_message_can_be_changed(message):
++def test_required_message_can_be_changed(
++    message: str | dict[str, typing.Any] | list[str],
++):
+     class RequireSchema(Schema):
+         age = fields.Integer(required=True, error_messages={"required": message})
+ 
+diff --git a/tests/test_fields.py b/tests/test_fields.py
+index 5f03fe27..77d2233d 100644
+--- a/tests/test_fields.py
++++ b/tests/test_fields.py
+@@ -27,6 +27,31 @@ def test_field_aliases(alias, field):
+     assert alias is field
+ 
+ 
++class TestAbstractBaseFields:
++    def test_number_cannot_be_instantiated(self):
++        with pytest.raises(TypeError, match="num_type"):
++            fields.Number()  # type: ignore[abstract]
++
++    def test_mapping_cannot_be_instantiated(self):
++        with pytest.raises(TypeError, match="mapping_type"):
++            fields.Mapping()  # type: ignore[abstract]
++
++    # Ensure that typecheckers don't error when overriding abstract properties with class attributes
++    def test_custom_number_subclass(self):
++        class MyInt(fields.Number[int]):
++            num_type = int
++
++        field = MyInt()
++        assert field.num_type is int
++
++    def test_custom_mapping_subclass(self):
++        class MyDict(fields.Mapping[dict]):
++            mapping_type = dict
++
++        field = MyDict()
++        assert field.mapping_type is dict
++
++
+ class TestField:
+     def test_repr(self):
+         default = "œ∑´"  # noqa: RUF001
+@@ -606,3 +631,125 @@ class TestDictNested:
+                     "daughter": {"value": {"age": ["Missing data for required field."]}}
+                 }
+             }
++
++
++class TestFieldPreAndPostLoad:
++    def test_field_pre_load(self):
++        class UserSchema(Schema):
++            name = fields.Str(pre_load=str)
++
++        schema = UserSchema()
++        result = schema.load({"name": 808})
++        assert result["name"] == "808"
++
++    def test_field_pre_load_multiple(self):
++        def decrement(value):
++            return value - 1
++
++        def add_prefix(value):
++            return "test_" + value
++
++        class UserSchema(Schema):
++            name = fields.Str(pre_load=[decrement, str, add_prefix])
++
++        schema = UserSchema()
++        result = schema.load({"name": 809})
++        assert result["name"] == "test_808"
++
++    def test_field_post_load(self):
++        class UserSchema(Schema):
++            age = fields.Int(post_load=str)
++
++        schema = UserSchema()
++        result = schema.load({"age": 42})
++        assert result["age"] == "42"
++
++    def test_field_post_load_multiple(self):
++        def multiply_by_2(value):
++            return value * 2
++
++        def decrement(value):
++            return value - 1
++
++        class UserSchema(Schema):
++            age = fields.Float(post_load=[multiply_by_2, decrement])
++
++        schema = UserSchema()
++        result = schema.load({"age": 21.5})
++        assert result["age"] == 42.0
++
++    def test_field_pre_and_post_load(self):
++        def multiply_by_2(value):
++            return value * 2
++
++        class UserSchema(Schema):
++            age = fields.Int(pre_load=[str.strip, int], post_load=[multiply_by_2])
++
++        schema = UserSchema()
++        result = schema.load({"age": " 21 "})
++        assert result["age"] == 42
++
++    def test_field_pre_load_validation_error(self):
++        def always_fail(value):
++            raise ValidationError("oops")
++
++        class UserSchema(Schema):
++            age = fields.Int(pre_load=always_fail)
++
++        schema = UserSchema()
++        with pytest.raises(ValidationError) as exc:
++            schema.load({"age": 42})
++        assert exc.value.messages == {"age": ["oops"]}
++
++    def test_field_post_load_validation_error(self):
++        def always_fail(value):
++            raise ValidationError("oops")
++
++        class UserSchema(Schema):
++            age = fields.Int(post_load=always_fail)
++
++        schema = UserSchema()
++        with pytest.raises(ValidationError) as exc:
++            schema.load({"age": 42})
++        assert exc.value.messages == {"age": ["oops"]}
++
++    def test_field_pre_load_none(self):
++        def handle_none(value):
++            if value is None:
++                return 0
++            return value
++
++        class UserSchema(Schema):
++            age = fields.Int(pre_load=handle_none, allow_none=True)
++
++        schema = UserSchema()
++        result = schema.load({"age": None})
++        assert result["age"] == 0
++
++    def test_field_post_load_not_called_with_none_input_when_not_allowed(self):
++        def handle_none(value):
++            if value is None:
++                return 0
++            return value
++
++        class UserSchema(Schema):
++            age = fields.Int(post_load=handle_none, allow_none=False)
++
++        schema = UserSchema()
++        with pytest.raises(ValidationError) as exc:
++            schema.load({"age": None})
++        assert exc.value.messages == {"age": ["Field may not be null."]}
++
++    def test_invalid_type_passed_to_pre_load(self):
++        with pytest.raises(
++            ValueError,
++            match="The 'pre_load' parameter must be a callable or an iterable of callables.",
++        ):
++            fields.Int(pre_load="not_callable")  # type: ignore[arg-type]
++
++    def test_invalid_type_passed_to_post_load(self):
++        with pytest.raises(
++            ValueError,
++            match="The 'post_load' parameter must be a callable or an iterable of callables.",
++        ):
++            fields.Int(post_load="not_callable")  # type: ignore[arg-type]
+diff --git a/tests/test_serialization.py b/tests/test_serialization.py
+index 8cd61e8a..f04e21b5 100644
+--- a/tests/test_serialization.py
++++ b/tests/test_serialization.py
+@@ -890,7 +890,7 @@ class TestFieldSerialization:
+             id = fields.Int()
+ 
+         with pytest.raises(ValueError):
+-            fields.Tuple(["string"])  # type: ignore[arg-type]
++            fields.Tuple(["string"])  # type: ignore[list-item]
+         with pytest.raises(ValueError):
+             fields.Tuple(fields.String)  # type: ignore[arg-type]
+         expected_msg = (
+@@ -898,7 +898,7 @@ class TestFieldSerialization:
+             "instances of marshmallow.fields.Field."
+         )
+         with pytest.raises(ValueError, match=expected_msg):
+-            fields.Tuple([ASchema])  # type: ignore[arg-type]
++            fields.Tuple([ASchema])  # type: ignore[list-item]
+ 
+     def test_serialize_does_not_apply_validators(self, user):
+         field = fields.Raw(validate=lambda x: False)
+diff --git a/tests/test_utils.py b/tests/test_utils.py
+index bb22a2a5..26c12f6a 100644
+--- a/tests/test_utils.py
++++ b/tests/test_utils.py
+@@ -128,6 +128,25 @@ def test_from_timestamp_with_overflow_value():
+         utils.from_timestamp(value)
+ 
+ 
++@pytest.mark.parametrize(
++    ("value", "expected"),
++    [
++        (1676386740000, dt.datetime(2023, 2, 14, 14, 59, 00)),
++        (1000, dt.datetime(1970, 1, 1, 0, 0, 1)),
++    ],
++)
++def test_from_timestamp_ms(value, expected):
++    result = utils.from_timestamp_ms(value)
++    assert type(result) is dt.datetime
++    assert result == expected
++
++
++@pytest.mark.parametrize("value", [True, False])
++def test_from_timestamp_ms_rejects_booleans(value):
++    with pytest.raises(ValueError, match=r"Not a valid POSIX timestamp"):
++        utils.from_timestamp_ms(value)
++
++
+ # Regression test for https://github.com/marshmallow-code/marshmallow/issues/540
+ def test_function_field_using_type_annotation():
+     def get_split_words(value: str):
+diff --git a/tests/test_validate.py b/tests/test_validate.py
+index 80a28763..d35cd2e3 100644
+--- a/tests/test_validate.py
++++ b/tests/test_validate.py
+@@ -226,6 +226,14 @@ def test_url_custom_scheme_case_insensitive():
+         "file:///tmp/test%20file.txt",
+         "file:///",
+         "file://localhost/",
++        "FILE:///tmp/tmp1234",
++        "FILE://localhost/tmp/tmp1234",
++        "FILE:///C:/Users/test/file.txt",
++        "FILE://localhost/C:/Program%20Files/file.exe",
++        "FILE:///home/user/documents/test.pdf",
++        "FILE:///tmp/test%20file.txt",
++        "FILE:///",
++        "FILE://localhost/",
+     ),
+ )
+ def test_url_accepts_valid_file_urls(valid_url):
+@@ -286,6 +294,35 @@ def test_url_rejects_invalid_relative_usage():
+         validate.URL(relative=False, absolute=False)
+ 
+ 
++@pytest.mark.parametrize(
++    "valid_url",
++    [
++        "https://তৌহিদুর.বাংলা",
++        "https://münchen.de",
++        "https://例え.jp/path",
++        "http://مثال.إختبار",
++        "https://üñîçödé.com/path?q=1#frag",
++        "http://www.اختبار.com:8080/path",
++    ],
++)
++def test_url_idn_valid(valid_url):
++    validator = validate.URL()
++    assert validator(valid_url) == valid_url
++
++
++@pytest.mark.parametrize(
++    "invalid_url",
++    [
++        "münchen.de",
++        "তৌহিদুর.বাংলা",
++    ],
++)
++def test_url_idn_invalid(invalid_url):
++    validator = validate.URL()
++    with pytest.raises(ValidationError):
++        validator(invalid_url)
++
++
+ @pytest.mark.parametrize(
+     "valid_email",
+     [
+@@ -333,6 +370,37 @@ def test_email_invalid(invalid_email):
+         validator(invalid_email)
+ 
+ 
++@pytest.mark.parametrize(
++    "valid_email",
++    [
++        "user@münchen.de",
++        "user@例え.jp",
++        "user@مثال.إختبار",
++        "user@пример.испытание",
++        "user@üñîçödé.com",
++        "δοκ.ιμή@παράδειγμα.δοκιμή",
++        "user@sub.münchen.de",
++    ],
++)
++def test_email_idn_valid(valid_email):
++    validator = validate.Email()
++    assert validator(valid_email) == valid_email
++
++
++@pytest.mark.parametrize(
++    "invalid_email",
++    [
++        "user@-münchen.de",
++        "user@münchen-.de",
++        "user@münchen",
++    ],
++)
++def test_email_idn_invalid(invalid_email):
++    validator = validate.Email()
++    with pytest.raises(ValidationError):
++        validator(invalid_email)
++
++
+ def test_email_custom_message():
+     validator = validate.Email(error="{input} is not an email addy.")
+     with pytest.raises(ValidationError, match="invalid is not an email addy."):
+@@ -720,13 +788,17 @@ def test_oneof_options():
+     assert list(oneof.options()) == expected
+ 
+     oneof = validate.OneOf([1, 2], ["one", "two", "three"])
+-    expected = [("1", "one"), ("2", "two"), ("", "three")]
++    expected = [("1", "one"), ("2", "two")]
+     assert list(oneof.options()) == expected
+ 
+     oneof = validate.OneOf([1, 2])
+     expected = [("1", ""), ("2", "")]
+     assert list(oneof.options()) == expected
+ 
++    # Empty choices with extra labels should produce no options
++    oneof = validate.OneOf(choices=[], labels=["extra"])
++    assert list(oneof.options()) == []
++
+ 
+ def test_oneof_text():
+     oneof = validate.OneOf([1, 2, 3], ["one", "two", "three"])

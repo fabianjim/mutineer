@@ -8,18 +8,15 @@ in SKILL.md fails here.
 from __future__ import annotations
 
 import re
-import shlex
 from importlib.resources import files
 
 import pytest
 import typer
-from typer.core import TyperGroup
 
-from mutineer.cli import app
+from oracles import parse_command as _parse
 
 SKILL = files("mutineer").joinpath("skill", "SKILL.md")
 NAME_PATTERN = r"[a-z0-9]+(-[a-z0-9]+)*"
-SHELL_OPERATORS = frozenset({"|", "||", "&", "&&", ";", "<", ">", "<<", ">>", "(", ")"})
 
 
 def _text() -> str:
@@ -64,27 +61,6 @@ def _commands(text: str) -> list[str]:
             prose.append(line)
     found += [" ".join(span.split()) for span in re.findall(r"`([^`]+)`", "\n".join(prose))]
     return [c for c in found if c.startswith("mutineer ")]
-
-
-def _parse(command: str) -> None:
-    """Parse ``command`` with the real CLI down to its leaf command, without running it."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    tokens = list(lexer)
-    # the command ends at the first shell operator (a pipe, a redirection)
-    cut = next((i for i, t in enumerate(tokens) if t in SHELL_OPERATORS), len(tokens))
-    args = tokens[1:cut]
-    cmd = typer.main.get_command(app)
-    ctx = cmd.make_context("mutineer", args)
-    while isinstance(cmd, TyperGroup):
-        # what the group's invoke hands to the subcommand
-        rest = [*ctx._protected_args, *ctx.args]
-        if not rest:
-            ctx.fail("Missing command.")
-        name, sub, rest = cmd.resolve_command(ctx, rest)
-        assert sub is not None and name is not None
-        cmd = sub
-        ctx = cmd.make_context(name, rest, parent=ctx)
 
 
 def test_skill_is_readable_as_package_data():

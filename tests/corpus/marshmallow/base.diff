@@ -1,0 +1,182 @@
+diff --git a/.gitignore b/.gitignore
+index ed08d834..73ba12df 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -82,3 +82,5 @@ dmypy.json
+ 
+ # ruff
+ .ruff_cache
++mutants/
++.mutineer/last-run.json
+diff --git a/.mutineer/proposals.toml b/.mutineer/proposals.toml
+new file mode 100644
+index 00000000..9a7c8586
+--- /dev/null
++++ b/.mutineer/proposals.toml
+@@ -0,0 +1,4 @@
++# Rules proposed with `mutineer rules propose`. A human accepts one with
++# `mutineer rules accept <id>` or drops it with `mutineer rules reject <id>`.
++# Mutineer rewrites this file; comments are not kept.
++version = 1
+diff --git a/.mutineer/rules.toml b/.mutineer/rules.toml
+new file mode 100644
+index 00000000..324a0260
+--- /dev/null
++++ b/.mutineer/rules.toml
+@@ -0,0 +1,41 @@
++# Mutineer rules: the behaviour this project promises.
++#
++# Each rule is a [[rule]] table:
++#   id        - uppercase prefix, a dash and 3+ digits, e.g. SHIP-003
++#   statement - the promise, in one sentence
++#   seam      - optional: dotted path to the public entry point that delivers it
++#   status    - "active" (default) or "retired"
++#
++# Link a test to a rule with @pytest.mark.rule("SHIP-003"). The mark also works on a
++# class or in a module's pytestmark, and takes several ids.
++#
++# Never delete a rule: set status = "retired" instead. `mutineer rules check` lists
++# each rule's tests.
++#
++# Add rules with `mutineer rules propose` (agent), then `mutineer rules accept` (human).
++version = 1
++
++# [[rule]]
++# id = "SHIP-003"
++# statement = "Orders of $50 or more ship free"
++# seam = "shop.shipping.quote"
++
++[[rule]]
++id = "ENUM-001"
++statement = "fields.Enum loads a value only to a real member of the enum, by name or by value, and rejects anything else with a ValidationError"
++seam = "marshmallow.fields.Enum"
++
++[[rule]]
++id = "URL-001"
++statement = "validate.URL accepts well-formed absolute URLs and rejects malformed ones with a ValidationError"
++seam = "marshmallow.validate.URL"
++
++[[rule]]
++id = "TIME-001"
++statement = "DateTime with format timestamp or timestamp_ms loads numbers to the right naive UTC datetime and rejects invalid values"
++seam = "marshmallow.fields.DateTime"
++
++[[rule]]
++id = "LOAD-001"
++statement = "Schema.load raises a ValidationError naming every missing required field and leaves it out of valid_data"
++seam = "marshmallow.schema.Schema.load"
+diff --git a/pyproject.toml b/pyproject.toml
+index 442b7d30..cdac8f5e 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -137,3 +137,7 @@ disable_error_code = ["call-overload", "index"]
+ 
+ [tool.pytest.ini_options]
+ norecursedirs = ".git .ropeproject .tox docs env venv tests/mypy_test_cases"
++
++[tool.mutmut]
++source_paths = ["src/marshmallow"]
++pytest_add_cli_args_test_selection = ["tests/"]
+diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py
+index 6d5b465d..f3300b04 100644
+--- a/tests/test_deserialization.py
++++ b/tests/test_deserialization.py
+@@ -555,6 +555,7 @@ class TestFieldDeserialization:
+         else:
+             assert field.deserialize(value) == expected
+ 
++    @pytest.mark.rule("TIME-001")
+     @pytest.mark.parametrize(
+         ("fmt", "value", "expected"),
+         [
+@@ -588,6 +589,7 @@ class TestFieldDeserialization:
+         expected_aware = expected.replace(tzinfo=central)
+         assert field.deserialize(value) == expected_aware
+ 
++    @pytest.mark.rule("TIME-001")
+     @pytest.mark.parametrize("fmt", ["timestamp", "timestamp_ms"])
+     @pytest.mark.parametrize(
+         "in_value",
+@@ -1186,10 +1188,12 @@ class TestFieldDeserialization:
+ 
+         assert excinfo.value.args[0] == "Not a valid IPv6 interface."
+ 
++    @pytest.mark.rule("ENUM-001")
+     def test_enum_field_by_symbol_deserialization(self):
+         field = fields.Enum(GenderEnum)
+         assert field.deserialize("male") == GenderEnum.male
+ 
++    @pytest.mark.rule("ENUM-001")
+     def test_enum_field_by_symbol_invalid_value(self):
+         field = fields.Enum(GenderEnum)
+         with pytest.raises(
+@@ -1197,11 +1201,13 @@ class TestFieldDeserialization:
+         ):
+             field.deserialize("dummy")
+ 
++    @pytest.mark.rule("ENUM-001")
+     def test_enum_field_by_symbol_not_string(self):
+         field = fields.Enum(GenderEnum)
+         with pytest.raises(ValidationError, match="Not a valid string."):
+             field.deserialize(12)
+ 
++    @pytest.mark.rule("ENUM-001")
+     def test_enum_field_by_value_true_deserialization(self):
+         field = fields.Enum(HairColorEnum, by_value=True)
+         assert field.deserialize("black hair") == HairColorEnum.black
+@@ -1216,6 +1222,7 @@ class TestFieldDeserialization:
+         field3 = fields.Enum(DateEnum, by_value=fields.Date(format="%d/%m/%Y"))
+         assert field3.deserialize("29/02/2004") == DateEnum.date_1
+ 
++    @pytest.mark.rule("ENUM-001")
+     def test_enum_field_by_value_true_invalid_value(self):
+         field = fields.Enum(HairColorEnum, by_value=True)
+         with pytest.raises(
+@@ -1227,6 +1234,7 @@ class TestFieldDeserialization:
+         with pytest.raises(ValidationError, match="Must be one of: 1, 2, 3."):
+             field2.deserialize(12)
+ 
++    @pytest.mark.rule("ENUM-001")
+     def test_enum_field_by_value_field_invalid_value(self):
+         field = fields.Enum(HairColorEnum, by_value=fields.String)
+         with pytest.raises(
+diff --git a/tests/test_schema.py b/tests/test_schema.py
+index ff281173..182c96f9 100644
+--- a/tests/test_schema.py
++++ b/tests/test_schema.py
+@@ -2171,6 +2171,7 @@ def test_serialization_with_required_field():
+     RequiredUserSchema().dump(user)
+ 
+ 
++@pytest.mark.rule("LOAD-001")
+ def test_deserialization_with_required_field():
+     with pytest.raises(ValidationError) as excinfo:
+         RequiredUserSchema().load({})
+@@ -2341,6 +2342,7 @@ class TestRequiredFields:
+             allow_none_required_field="one",
+         )
+ 
++    @pytest.mark.rule("LOAD-001")
+     def test_required_string_field_missing(self, string_schema, data):
+         del data["required_field"]
+         errors = string_schema.validate(data)
+diff --git a/tests/test_validate.py b/tests/test_validate.py
+index d878b118..80a28763 100644
+--- a/tests/test_validate.py
++++ b/tests/test_validate.py
+@@ -7,6 +7,7 @@ import pytest
+ from marshmallow import ValidationError, validate
+ 
+ 
++@pytest.mark.rule("URL-001")
+ @pytest.mark.parametrize(
+     "valid_url",
+     [
+@@ -39,6 +40,7 @@ def test_url_absolute_valid(valid_url):
+     assert validator(valid_url) == valid_url
+ 
+ 
++@pytest.mark.rule("URL-001")
+ @pytest.mark.parametrize(
+     "invalid_url",
+     [

@@ -1,0 +1,407 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..7148cb7
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,5 @@
++.venv/
++__pycache__/
++.pytest_cache/
++mutants/
++.mutineer/last-run.json
+diff --git a/.mutineer/proposals.toml b/.mutineer/proposals.toml
+new file mode 100644
+index 0000000..9a7c858
+--- /dev/null
++++ b/.mutineer/proposals.toml
+@@ -0,0 +1,4 @@
++# Rules proposed with `mutineer rules propose`. A human accepts one with
++# `mutineer rules accept <id>` or drops it with `mutineer rules reject <id>`.
++# Mutineer rewrites this file; comments are not kept.
++version = 1
+diff --git a/.mutineer/rules.toml b/.mutineer/rules.toml
+new file mode 100644
+index 0000000..4a6b080
+--- /dev/null
++++ b/.mutineer/rules.toml
+@@ -0,0 +1,46 @@
++# Mutineer rules: the behaviour this project promises.
++#
++# Each rule is a [[rule]] table:
++#   id        - uppercase prefix, a dash and 3+ digits, e.g. SHIP-003
++#   statement - the promise, in one sentence
++#   seam      - optional: dotted path to the public entry point that delivers it
++#   status    - "active" (default) or "retired"
++#
++# Link a test to a rule with @pytest.mark.rule("SHIP-003"). The mark also works on a
++# class or in a module's pytestmark, and takes several ids.
++#
++# Never delete a rule: set status = "retired" instead. `mutineer rules check` lists
++# each rule's tests.
++#
++# Add rules with `mutineer rules propose` (agent), then `mutineer rules accept` (human).
++version = 1
++
++# [[rule]]
++# id = "SHIP-003"
++# statement = "Orders of $50 or more ship free"
++# seam = "shop.shipping.quote"
++
++[[rule]]
++id = "RANGE-001"
++statement = "Ranges are half-open: start is included, end is not, and end before start is rejected"
++seam = "spans.DateRange"
++
++[[rule]]
++id = "RANGE-002"
++statement = "merge returns sorted, non-overlapping ranges covering the same days; touching ranges join"
++seam = "spans.merge"
++
++[[rule]]
++id = "RANGE-003"
++statement = "gaps returns exactly the parts of the window no range covers"
++seam = "spans.gaps"
++
++[[rule]]
++id = "BIZ-001"
++statement = "business_days counts weekdays in the range, minus weekday holidays"
++seam = "spans.business_days"
++
++[[rule]]
++id = "BIZ-002"
++statement = "add_business_days skips weekends and holidays in either direction"
++seam = "spans.add_business_days"
+diff --git a/.python-version b/.python-version
+new file mode 100644
+index 0000000..6324d40
+--- /dev/null
++++ b/.python-version
+@@ -0,0 +1 @@
++3.14
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..e69de29
+diff --git a/pyproject.toml b/pyproject.toml
+new file mode 100644
+index 0000000..e384d4a
+--- /dev/null
++++ b/pyproject.toml
+@@ -0,0 +1,20 @@
++[project]
++name = "spans"
++version = "0.1.0"
++description = "Add your description here"
++readme = "README.md"
++requires-python = ">=3.14"
++dependencies = []
++
++[build-system]
++requires = ["uv_build>=0.12.23,<0.13.0"]
++build-backend = "uv_build"
++
++[dependency-groups]
++dev = [
++    "pytest>=9.2.0",
++]
++
++[tool.mutmut]
++source_paths = ["src/spans"]
++pytest_add_cli_args_test_selection = ["tests/"]
+diff --git a/src/spans/__init__.py b/src/spans/__init__.py
+new file mode 100644
+index 0000000..b3544b5
+--- /dev/null
++++ b/src/spans/__init__.py
+@@ -0,0 +1,9 @@
++"""Date-range maths: half-open [start, end) ranges of dates."""
++
++from spans.ranges import DateRange, merge, overlap, gaps
++from spans.calendar import business_days, add_business_days, split_by_month
++
++__all__ = [
++    "DateRange", "merge", "overlap", "gaps",
++    "business_days", "add_business_days", "split_by_month",
++]
+diff --git a/src/spans/calendar.py b/src/spans/calendar.py
+new file mode 100644
+index 0000000..fb8e5cd
+--- /dev/null
++++ b/src/spans/calendar.py
+@@ -0,0 +1,54 @@
++from __future__ import annotations
++
++from datetime import date, timedelta
++from typing import Iterable
++
++from spans.ranges import DateRange
++
++SATURDAY = 5
++
++
++def is_business_day(day: date, holidays: frozenset[date] = frozenset()) -> bool:
++    return day.weekday() < SATURDAY and day not in holidays
++
++
++def business_days(r: DateRange, holidays: Iterable[date] = ()) -> int:
++    """Weekdays in the range that aren't holidays."""
++    hols = frozenset(holidays)
++    full_weeks, rest = divmod(r.days, 7)
++    count = full_weeks * 5
++    day = r.start + timedelta(days=full_weeks * 7)
++    for _ in range(rest):
++        if day.weekday() < SATURDAY:
++            count += 1
++        day += timedelta(days=1)
++    count -= sum(1 for h in hols if h in r and h.weekday() < SATURDAY)
++    return count
++
++
++def add_business_days(start: date, n: int, holidays: Iterable[date] = ()) -> date:
++    """The date n business days after start (n may be negative)."""
++    hols = frozenset(holidays)
++    step = 1 if n >= 0 else -1
++    day = start
++    remaining = abs(n)
++    while remaining:
++        day += timedelta(days=step)
++        if is_business_day(day, hols):
++            remaining -= 1
++    return day
++
++
++def split_by_month(r: DateRange) -> list[DateRange]:
++    """Cut a range at month boundaries."""
++    out: list[DateRange] = []
++    cursor = r.start
++    while cursor < r.end:
++        if cursor.month == 12:
++            next_month = date(cursor.year + 1, 1, 1)
++        else:
++            next_month = date(cursor.year, cursor.month + 1, 1)
++        end = min(next_month, r.end)
++        out.append(DateRange(cursor, end))
++        cursor = end
++    return out
+diff --git a/src/spans/py.typed b/src/spans/py.typed
+new file mode 100644
+index 0000000..e69de29
+diff --git a/src/spans/ranges.py b/src/spans/ranges.py
+new file mode 100644
+index 0000000..3b9df0f
+--- /dev/null
++++ b/src/spans/ranges.py
+@@ -0,0 +1,70 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import date, timedelta
++from typing import Iterable
++
++
++@dataclass(frozen=True, order=True)
++class DateRange:
++    """Half-open range: start is included, end is not."""
++
++    start: date
++    end: date
++
++    def __post_init__(self) -> None:
++        if self.end < self.start:
++            raise ValueError(f"end {self.end} is before start {self.start}")
++
++    @property
++    def days(self) -> int:
++        return (self.end - self.start).days
++
++    def __contains__(self, day: date) -> bool:
++        return self.start <= day < self.end
++
++    def is_empty(self) -> bool:
++        return self.start == self.end
++
++
++def overlap(a: DateRange, b: DateRange) -> DateRange | None:
++    """The shared part of two ranges, or None if they don't share a day."""
++    start = max(a.start, b.start)
++    end = min(a.end, b.end)
++    if start >= end:
++        return None
++    return DateRange(start, end)
++
++
++def merge(ranges: Iterable[DateRange]) -> list[DateRange]:
++    """Sorted, non-overlapping ranges covering the same days. Touching ranges join."""
++    out: list[DateRange] = []
++    for r in sorted(r for r in ranges if not r.is_empty()):
++        if out and r.start <= out[-1].end:
++            last = out[-1]
++            out[-1] = DateRange(last.start, max(last.end, r.end))
++        else:
++            out.append(r)
++    return out
++
++
++def gaps(ranges: Iterable[DateRange], within: DateRange) -> list[DateRange]:
++    """Parts of `within` that no range covers."""
++    out: list[DateRange] = []
++    cursor = within.start
++    for r in merge(ranges):
++        if r.end <= cursor:
++            continue
++        if r.start >= within.end:
++            break
++        if r.start > cursor:
++            out.append(DateRange(cursor, r.start))
++        cursor = max(cursor, r.end)
++    if cursor < within.end:
++        out.append(DateRange(cursor, within.end))
++    return out
++
++
++def shift(r: DateRange, days: int) -> DateRange:
++    delta = timedelta(days=days)
++    return DateRange(r.start + delta, r.end + delta)
+diff --git a/tests/test_calendar.py b/tests/test_calendar.py
+new file mode 100644
+index 0000000..c7d4929
+--- /dev/null
++++ b/tests/test_calendar.py
+@@ -0,0 +1,63 @@
++from datetime import date
++
++from spans import DateRange, add_business_days, business_days, split_by_month
++import pytest
++
++
++@pytest.mark.rule("BIZ-001")
++def test_business_days_one_week():
++    # mon 5 jan 2026 .. mon 12 jan
++    assert business_days(DateRange(date(2026, 1, 5), date(2026, 1, 12))) == 5
++
++
++@pytest.mark.rule("BIZ-001")
++def test_business_days_partial_week_from_thursday():
++    # thu 8 .. tue 13: thu, fri, mon
++    assert business_days(DateRange(date(2026, 1, 8), date(2026, 1, 13))) == 3
++
++
++@pytest.mark.rule("BIZ-001")
++def test_business_days_skips_weekday_holiday():
++    r = DateRange(date(2026, 1, 5), date(2026, 1, 12))
++    assert business_days(r, holidays=[date(2026, 1, 7)]) == 4
++
++
++@pytest.mark.rule("BIZ-001")
++def test_business_days_ignores_weekend_holiday():
++    r = DateRange(date(2026, 1, 5), date(2026, 1, 12))
++    assert business_days(r, holidays=[date(2026, 1, 10)]) == 5
++
++
++@pytest.mark.rule("BIZ-002")
++def test_add_business_days_over_weekend():
++    # fri 9 jan + 1 -> mon 12
++    assert add_business_days(date(2026, 1, 9), 1) == date(2026, 1, 12)
++
++
++@pytest.mark.rule("BIZ-002")
++def test_add_business_days_negative():
++    assert add_business_days(date(2026, 1, 12), -1) == date(2026, 1, 9)
++
++
++@pytest.mark.rule("BIZ-002")
++def test_add_business_days_zero():
++    assert add_business_days(date(2026, 1, 10), 0) == date(2026, 1, 10)
++
++
++@pytest.mark.rule("BIZ-002")
++def test_add_business_days_holiday():
++    assert add_business_days(date(2026, 1, 9), 1, holidays=[date(2026, 1, 12)]) == date(2026, 1, 13)
++
++
++def test_split_by_month_across_year():
++    got = split_by_month(DateRange(date(2025, 12, 20), date(2026, 2, 3)))
++    assert got == [
++        DateRange(date(2025, 12, 20), date(2026, 1, 1)),
++        DateRange(date(2026, 1, 1), date(2026, 2, 1)),
++        DateRange(date(2026, 2, 1), date(2026, 2, 3)),
++    ]
++
++
++def test_split_by_month_within_month():
++    r = DateRange(date(2026, 3, 2), date(2026, 3, 9))
++    assert split_by_month(r) == [r]
+diff --git a/tests/test_ranges.py b/tests/test_ranges.py
+new file mode 100644
+index 0000000..ed359d7
+--- /dev/null
++++ b/tests/test_ranges.py
+@@ -0,0 +1,69 @@
++from datetime import date
++
++import pytest
++
++from spans import DateRange, gaps, merge, overlap
++from spans.ranges import shift
++
++
++def d(day: int, month: int = 1) -> date:
++    return date(2026, month, day)
++
++
++@pytest.mark.rule("RANGE-001")
++def test_end_before_start_rejected():
++    with pytest.raises(ValueError):
++        DateRange(d(5), d(4))
++
++
++@pytest.mark.rule("RANGE-001")
++def test_days_and_contains():
++    r = DateRange(d(1), d(4))
++    assert r.days == 3
++    assert d(1) in r
++    assert d(3) in r
++    assert d(4) not in r
++
++
++def test_overlap_shared_part():
++    assert overlap(DateRange(d(1), d(10)), DateRange(d(5), d(20))) == DateRange(d(5), d(10))
++
++
++def test_overlap_touching_is_none():
++    assert overlap(DateRange(d(1), d(5)), DateRange(d(5), d(9))) is None
++
++
++@pytest.mark.rule("RANGE-002")
++def test_merge_joins_overlapping_and_touching():
++    got = merge([DateRange(d(10), d(12)), DateRange(d(1), d(5)), DateRange(d(5), d(8))])
++    assert got == [DateRange(d(1), d(8)), DateRange(d(10), d(12))]
++
++
++@pytest.mark.rule("RANGE-002")
++def test_merge_drops_empty():
++    assert merge([DateRange(d(3), d(3))]) == []
++
++
++@pytest.mark.rule("RANGE-002")
++def test_merge_contained():
++    assert merge([DateRange(d(1), d(10)), DateRange(d(2), d(3))]) == [DateRange(d(1), d(10))]
++
++
++@pytest.mark.rule("RANGE-003")
++def test_gaps_inside_window():
++    got = gaps([DateRange(d(3), d(5)), DateRange(d(8), d(9))], DateRange(d(1), d(10)))
++    assert got == [DateRange(d(1), d(3)), DateRange(d(5), d(8)), DateRange(d(9), d(10))]
++
++
++@pytest.mark.rule("RANGE-003")
++def test_gaps_fully_covered():
++    assert gaps([DateRange(d(1), d(20))], DateRange(d(5), d(10))) == []
++
++
++@pytest.mark.rule("RANGE-003")
++def test_gaps_no_ranges():
++    assert gaps([], DateRange(d(1), d(3))) == [DateRange(d(1), d(3))]
++
++
++def test_shift():
++    assert shift(DateRange(d(1), d(3)), 2) == DateRange(d(3), d(5))

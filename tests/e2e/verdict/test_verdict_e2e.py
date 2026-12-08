@@ -6,7 +6,6 @@ Mutants are identified by line and source text, never by mutmut's numbering.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +14,7 @@ import pytest
 from mutineer.config import load_config
 from mutineer.rules import collect_rule_map
 from mutineer.testscan import is_test_file, scan_source
+from oracles import git_status, outside_mutineer
 
 pytestmark = pytest.mark.slow
 
@@ -205,18 +205,7 @@ def test_static_and_runtime_rule_identity_agree(shop_repo: Any, branch: str) -> 
 
 
 def _status_outside_mutineer(root: Path) -> list[str]:
-    out = subprocess.run(
-        ["git", "status", "--porcelain", "--ignored", "--untracked-files=all"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return [
-        line
-        for line in out.splitlines()
-        if not line[3:].startswith(("mutants/", ".mutineer/")) and line[3:] != "mutants"
-    ]
+    return outside_mutineer(git_status(root))
 
 
 @pytest.mark.rule("ENGINE-001")

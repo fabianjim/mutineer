@@ -23,8 +23,7 @@ def test_plain_pytest_passes_after_a_run(shop_copy: Any, mutineer: Any) -> None:
     code, report = mutineer(root, "run")
     assert (report["status"], code) == ("warn", 0)
     assert report["rule_score"] is not None  # mutmut ran
-
-    assert not (root / "mutants").exists()
+    # no mutants/ is left: the fixture's no_mutants_left oracle checks that
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"],
         cwd=root,

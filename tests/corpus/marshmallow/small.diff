@@ -1,0 +1,37 @@
+diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py
+index 5d3d64a9..dc961e63 100644
+--- a/src/marshmallow/fields.py
++++ b/src/marshmallow/fields.py
+@@ -2065,10 +2065,10 @@ class Constant(Field[_ContantT]):
+     _CHECK_ATTRIBUTE = False
+ 
+     def __init__(self, constant: _ContantT, **kwargs: Unpack[_BaseFieldKwargs]):
++        kwargs["load_default"] = constant
++        kwargs["dump_default"] = constant
+         super().__init__(**kwargs)
+         self.constant = constant
+-        self.load_default = constant
+-        self.dump_default = constant
+ 
+     def _serialize(self, value, *args, **kwargs) -> _ContantT:
+         return self.constant
+diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py
+index f3300b04..972d994b 100644
+--- a/tests/test_deserialization.py
++++ b/tests/test_deserialization.py
+@@ -1421,6 +1421,15 @@ class TestFieldDeserialization:
+         assert sch.load({})["foo"] == 42
+         assert sch.load({"foo": 24})["foo"] == 42
+ 
++    def test_constant_none_allows_none_value(self):
++        class MySchema(Schema):
++            foo = fields.Constant(None)
++
++        sch = MySchema()
++        assert sch.load({"foo": None})["foo"] is None
++        assert sch.load({})["foo"] is None
++        assert sch.load({"foo": "ignored"})["foo"] is None
++
+     def test_field_deserialization_with_user_validator_function(self):
+         field = fields.String(validate=predicate(lambda s: s.lower() == "valid"))
+         assert field.deserialize("Valid") == "Valid"

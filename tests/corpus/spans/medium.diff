@@ -1,0 +1,151 @@
+diff --git a/src/spans/__init__.py b/src/spans/__init__.py
+index b3544b5..efa870b 100644
+--- a/src/spans/__init__.py
++++ b/src/spans/__init__.py
+@@ -1,9 +1,9 @@
+ """Date-range maths: half-open [start, end) ranges of dates."""
+ 
+-from spans.ranges import DateRange, merge, overlap, gaps
+-from spans.calendar import business_days, add_business_days, split_by_month
++from spans.ranges import DateRange, gaps, intersect, merge, overlap, subtract
++from spans.calendar import add_business_days, business_days, split_by_month, split_by_week
+ 
+ __all__ = [
+-    "DateRange", "merge", "overlap", "gaps",
+-    "business_days", "add_business_days", "split_by_month",
++    "DateRange", "merge", "overlap", "gaps", "intersect", "subtract",
++    "business_days", "add_business_days", "split_by_month", "split_by_week",
+ ]
+diff --git a/src/spans/calendar.py b/src/spans/calendar.py
+index fb8e5cd..e8924cb 100644
+--- a/src/spans/calendar.py
++++ b/src/spans/calendar.py
+@@ -52,3 +52,17 @@ def split_by_month(r: DateRange) -> list[DateRange]:
+         out.append(DateRange(cursor, end))
+         cursor = end
+     return out
++
++
++def split_by_week(r: DateRange, week_start: int = 0) -> list[DateRange]:
++    """Cut a range where each week starts (0 = Monday ... 6 = Sunday)."""
++    if not 0 <= week_start <= 6:
++        raise ValueError(f"week_start must be 0..6, got {week_start}")
++    out: list[DateRange] = []
++    cursor = r.start
++    while cursor < r.end:
++        ahead = (week_start - cursor.weekday()) % 7 or 7
++        end = min(cursor + timedelta(days=ahead), r.end)
++        out.append(DateRange(cursor, end))
++        cursor = end
++    return out
+diff --git a/src/spans/ranges.py b/src/spans/ranges.py
+index 3b9df0f..f296d76 100644
+--- a/src/spans/ranges.py
++++ b/src/spans/ranges.py
+@@ -68,3 +68,29 @@ def gaps(ranges: Iterable[DateRange], within: DateRange) -> list[DateRange]:
+ def shift(r: DateRange, days: int) -> DateRange:
+     delta = timedelta(days=days)
+     return DateRange(r.start + delta, r.end + delta)
++
++
++def intersect(a: Iterable[DateRange], b: Iterable[DateRange]) -> list[DateRange]:
++    """Days covered by both sets of ranges, merged."""
++    left, right = merge(a), merge(b)
++    out: list[DateRange] = []
++    i = j = 0
++    while i < len(left) and j < len(right):
++        shared = overlap(left[i], right[j])
++        if shared is not None:
++            out.append(shared)
++        # advance whichever ends first
++        if left[i].end < right[j].end:
++            i += 1
++        else:
++            j += 1
++    return out
++
++
++def subtract(ranges: Iterable[DateRange], remove: Iterable[DateRange]) -> list[DateRange]:
++    """Days in `ranges` that `remove` doesn't cover, merged."""
++    out: list[DateRange] = []
++    holes = merge(remove)
++    for r in merge(ranges):
++        out.extend(gaps(holes, within=r))
++    return out
+diff --git a/tests/test_calendar.py b/tests/test_calendar.py
+index c7d4929..2a4bb9a 100644
+--- a/tests/test_calendar.py
++++ b/tests/test_calendar.py
+@@ -1,6 +1,6 @@
+ from datetime import date
+ 
+-from spans import DateRange, add_business_days, business_days, split_by_month
++from spans import DateRange, add_business_days, business_days, split_by_month, split_by_week
+ import pytest
+ 
+ 
+@@ -61,3 +61,28 @@ def test_split_by_month_across_year():
+ def test_split_by_month_within_month():
+     r = DateRange(date(2026, 3, 2), date(2026, 3, 9))
+     assert split_by_month(r) == [r]
++
++
++def test_split_by_week_monday_start():
++    # wed 7 jan .. wed 21 jan 2026
++    got = split_by_week(DateRange(date(2026, 1, 7), date(2026, 1, 21)))
++    assert got == [
++        DateRange(date(2026, 1, 7), date(2026, 1, 12)),
++        DateRange(date(2026, 1, 12), date(2026, 1, 19)),
++        DateRange(date(2026, 1, 19), date(2026, 1, 21)),
++    ]
++
++
++def test_split_by_week_sunday_start():
++    got = split_by_week(DateRange(date(2026, 1, 7), date(2026, 1, 12)), week_start=6)
++    assert got == [
++        DateRange(date(2026, 1, 7), date(2026, 1, 11)),
++        DateRange(date(2026, 1, 11), date(2026, 1, 12)),
++    ]
++
++
++def test_split_by_week_bad_start():
++    import pytest
++
++    with pytest.raises(ValueError):
++        split_by_week(DateRange(date(2026, 1, 7), date(2026, 1, 8)), week_start=7)
+diff --git a/tests/test_setops.py b/tests/test_setops.py
+new file mode 100644
+index 0000000..45e09ac
+--- /dev/null
++++ b/tests/test_setops.py
+@@ -0,0 +1,30 @@
++from datetime import date
++
++from spans import DateRange, intersect, subtract
++
++
++def d(day: int) -> date:
++    return date(2026, 1, day)
++
++
++def test_intersect_basic():
++    a = [DateRange(d(1), d(10))]
++    b = [DateRange(d(3), d(5)), DateRange(d(8), d(12))]
++    assert intersect(a, b) == [DateRange(d(3), d(5)), DateRange(d(8), d(10))]
++
++
++def test_intersect_disjoint():
++    assert intersect([DateRange(d(1), d(3))], [DateRange(d(5), d(7))]) == []
++
++
++def test_subtract_middle():
++    got = subtract([DateRange(d(1), d(10))], [DateRange(d(4), d(6))])
++    assert got == [DateRange(d(1), d(4)), DateRange(d(6), d(10))]
++
++
++def test_subtract_nothing():
++    assert subtract([DateRange(d(1), d(3))], []) == [DateRange(d(1), d(3))]
++
++
++def test_subtract_everything():
++    assert subtract([DateRange(d(2), d(4))], [DateRange(d(1), d(9))]) == []

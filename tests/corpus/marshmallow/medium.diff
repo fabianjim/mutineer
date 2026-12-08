@@ -1,0 +1,280 @@
+diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py
+index 5d3d64a9..d192279f 100644
+--- a/src/marshmallow/fields.py
++++ b/src/marshmallow/fields.py
+@@ -82,6 +82,10 @@ __all__ = [
+ ]
+ 
+ _InternalT = typing.TypeVar("_InternalT")
++_ProcessorT = typing.TypeVar(
++    "_ProcessorT",
++    bound=types.PostLoadCallable | types.PreLoadCallable | types.Validator,
++)
+ 
+ 
+ class _BaseFieldKwargs(typing.TypedDict, total=False):
+@@ -90,6 +94,8 @@ class _BaseFieldKwargs(typing.TypedDict, total=False):
+     data_key: str | None
+     attribute: str | None
+     validate: types.Validator | typing.Iterable[types.Validator] | None
++    pre_load: types.PreLoadCallable | typing.Iterable[types.PreLoadCallable] | None
++    post_load: types.PostLoadCallable | typing.Iterable[types.PostLoadCallable] | None
+     required: bool
+     allow_none: bool | None
+     load_only: bool
+@@ -135,6 +141,12 @@ class Field(typing.Generic[_InternalT]):
+         during deserialization. Validator takes a field's input value as
+         its only parameter and returns a boolean.
+         If it returns `False`, an :exc:`ValidationError` is raised.
++    :param pre_load: Callable or collection of callables that are applied to the
++        raw input value before deserialization. Each callable receives the value
++        and returns a transformed value.
++    :param post_load: Callable or collection of callables that are applied to the
++        deserialized value after validation. Each callable receives the value
++        and returns a transformed value.
+     :param required: Raise a :exc:`ValidationError` if the field value
+         is not supplied during deserialization.
+     :param allow_none: Set this to `True` if `None` should be considered a valid value during
+@@ -159,6 +171,8 @@ class Field(typing.Generic[_InternalT]):
+         Use `Raw <marshmallow.fields.Raw>` or another `Field <marshmallow.fields.Field>` subclass instead.
+     .. versionchanged:: 4.0.0
+         Remove ``context`` property.
++    .. versionchanged:: 4.3.0
++        Add ``pre_load`` and ``post_load``.
+     """
+ 
+     # Some fields, such as Method fields and Function fields, are not expected
+@@ -183,6 +197,12 @@ class Field(typing.Generic[_InternalT]):
+         data_key: str | None = None,
+         attribute: str | None = None,
+         validate: types.Validator | typing.Iterable[types.Validator] | None = None,
++        pre_load: (
++            types.PreLoadCallable | typing.Iterable[types.PreLoadCallable] | None
++        ) = None,
++        post_load: (
++            types.PostLoadCallable | typing.Iterable[types.PostLoadCallable] | None
++        ) = None,
+         required: bool = False,
+         allow_none: bool | None = None,
+         load_only: bool = False,
+@@ -196,17 +216,9 @@ class Field(typing.Generic[_InternalT]):
+         self.attribute = attribute
+         self.data_key = data_key
+         self.validate = validate
+-        if validate is None:
+-            self.validators = []
+-        elif callable(validate):
+-            self.validators = [validate]
+-        elif utils.is_iterable_but_not_string(validate):
+-            self.validators = list(validate)
+-        else:
+-            raise ValueError(
+-                "The 'validate' parameter must be a callable "
+-                "or a collection of callables."
+-            )
++        self.validators = self._normalize_processors(validate, param="validate")
++        self.pre_load = self._normalize_processors(pre_load, param="pre_load")
++        self.post_load = self._normalize_processors(post_load, param="post_load")
+ 
+         # If allow_none is None and load_default is None
+         # None should be considered valid by default
+@@ -369,10 +381,21 @@ class Field(typing.Generic[_InternalT]):
+         if value is missing_:
+             _miss = self.load_default
+             return _miss() if callable(_miss) else _miss
++
++        # Apply pre_load functions
++        for func in self.pre_load:
++            value = func(value)
++
+         if self.allow_none and value is None:
+             return None
++
+         output = self._deserialize(value, attr, data, **kwargs)
++        # Apply validators
+         self._validate(output)
++
++        # Apply post_load functions
++        for func in self.post_load:
++            output = func(output)
+         return output
+ 
+     # Methods for concrete classes to override.
+@@ -433,6 +456,22 @@ class Field(typing.Generic[_InternalT]):
+         """
+         return value
+ 
++    @staticmethod
++    def _normalize_processors(
++        processors: _ProcessorT | typing.Iterable[_ProcessorT] | None,
++        *,
++        param: str,
++    ) -> list[_ProcessorT]:
++        if processors is None:
++            return []
++        if callable(processors):
++            return [processors]
++        if utils.is_iterable_but_not_string(processors):
++            return list(processors)
++        raise ValueError(
++            f"The '{param}' parameter must be a callable or an iterable of callables."
++        )
++
+ 
+ class Raw(Field[typing.Any]):
+     """Field that applies no formatting."""
+diff --git a/src/marshmallow/types.py b/src/marshmallow/types.py
+index 4c5d98da..f1637aa3 100644
+--- a/src/marshmallow/types.py
++++ b/src/marshmallow/types.py
+@@ -9,6 +9,8 @@ from __future__ import annotations
+ 
+ import typing
+ 
++T = typing.TypeVar("T")
++
+ #: A type that can be either a sequence of strings or a set of strings
+ StrSequenceOrSet: typing.TypeAlias = typing.Sequence[str] | typing.AbstractSet[str]
+ 
+@@ -18,6 +20,11 @@ Validator: typing.TypeAlias = typing.Callable[[typing.Any], typing.Any]
+ #: A valid option for the ``unknown`` schema option and argument
+ UnknownOption: typing.TypeAlias = typing.Literal["exclude", "include", "raise"]
+ 
++#: Type for field-level pre-load functions
++PreLoadCallable = typing.Callable[[typing.Any], typing.Any]
++#: Type for field-level post-load functions
++PostLoadCallable = typing.Callable[[T], T]
++
+ 
+ class SchemaValidator(typing.Protocol):
+     def __call__(
+diff --git a/tests/test_fields.py b/tests/test_fields.py
+index 5f03fe27..c41f71e8 100644
+--- a/tests/test_fields.py
++++ b/tests/test_fields.py
+@@ -606,3 +606,125 @@ class TestDictNested:
+                     "daughter": {"value": {"age": ["Missing data for required field."]}}
+                 }
+             }
++
++
++class TestFieldPreAndPostLoad:
++    def test_field_pre_load(self):
++        class UserSchema(Schema):
++            name = fields.Str(pre_load=str)
++
++        schema = UserSchema()
++        result = schema.load({"name": 808})
++        assert result["name"] == "808"
++
++    def test_field_pre_load_multiple(self):
++        def decrement(value):
++            return value - 1
++
++        def add_prefix(value):
++            return "test_" + value
++
++        class UserSchema(Schema):
++            name = fields.Str(pre_load=[decrement, str, add_prefix])
++
++        schema = UserSchema()
++        result = schema.load({"name": 809})
++        assert result["name"] == "test_808"
++
++    def test_field_post_load(self):
++        class UserSchema(Schema):
++            age = fields.Int(post_load=str)
++
++        schema = UserSchema()
++        result = schema.load({"age": 42})
++        assert result["age"] == "42"
++
++    def test_field_post_load_multiple(self):
++        def multiply_by_2(value):
++            return value * 2
++
++        def decrement(value):
++            return value - 1
++
++        class UserSchema(Schema):
++            age = fields.Float(post_load=[multiply_by_2, decrement])
++
++        schema = UserSchema()
++        result = schema.load({"age": 21.5})
++        assert result["age"] == 42.0
++
++    def test_field_pre_and_post_load(self):
++        def multiply_by_2(value):
++            return value * 2
++
++        class UserSchema(Schema):
++            age = fields.Int(pre_load=[str.strip, int], post_load=[multiply_by_2])
++
++        schema = UserSchema()
++        result = schema.load({"age": " 21 "})
++        assert result["age"] == 42
++
++    def test_field_pre_load_validation_error(self):
++        def always_fail(value):
++            raise ValidationError("oops")
++
++        class UserSchema(Schema):
++            age = fields.Int(pre_load=always_fail)
++
++        schema = UserSchema()
++        with pytest.raises(ValidationError) as exc:
++            schema.load({"age": 42})
++        assert exc.value.messages == {"age": ["oops"]}
++
++    def test_field_post_load_validation_error(self):
++        def always_fail(value):
++            raise ValidationError("oops")
++
++        class UserSchema(Schema):
++            age = fields.Int(post_load=always_fail)
++
++        schema = UserSchema()
++        with pytest.raises(ValidationError) as exc:
++            schema.load({"age": 42})
++        assert exc.value.messages == {"age": ["oops"]}
++
++    def test_field_pre_load_none(self):
++        def handle_none(value):
++            if value is None:
++                return 0
++            return value
++
++        class UserSchema(Schema):
++            age = fields.Int(pre_load=handle_none, allow_none=True)
++
++        schema = UserSchema()
++        result = schema.load({"age": None})
++        assert result["age"] == 0
++
++    def test_field_post_load_not_called_with_none_input_when_not_allowed(self):
++        def handle_none(value):
++            if value is None:
++                return 0
++            return value
++
++        class UserSchema(Schema):
++            age = fields.Int(post_load=handle_none, allow_none=False)
++
++        schema = UserSchema()
++        with pytest.raises(ValidationError) as exc:
++            schema.load({"age": None})
++        assert exc.value.messages == {"age": ["Field may not be null."]}
++
++    def test_invalid_type_passed_to_pre_load(self):
++        with pytest.raises(
++            ValueError,
++            match="The 'pre_load' parameter must be a callable or an iterable of callables.",
++        ):
++            fields.Int(pre_load="not_callable")  # type: ignore[arg-type]
++
++    def test_invalid_type_passed_to_post_load(self):
++        with pytest.raises(
++            ValueError,
++            match="The 'post_load' parameter must be a callable or an iterable of callables.",
++        ):
++            fields.Int(post_load="not_callable")  # type: ignore[arg-type]

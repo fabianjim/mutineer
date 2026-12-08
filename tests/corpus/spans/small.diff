@@ -1,0 +1,41 @@
+diff --git a/src/spans/calendar.py b/src/spans/calendar.py
+index fb8e5cd..968dba6 100644
+--- a/src/spans/calendar.py
++++ b/src/spans/calendar.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ 
+-from datetime import date, timedelta
++from datetime import date, datetime, timedelta
+ from typing import Iterable
+ 
+ from spans.ranges import DateRange
+@@ -14,7 +14,8 @@ def is_business_day(day: date, holidays: frozenset[date] = frozenset()) -> bool:
+ 
+ def business_days(r: DateRange, holidays: Iterable[date] = ()) -> int:
+     """Weekdays in the range that aren't holidays."""
+-    hols = frozenset(holidays)
++    # datetimes don't compare with dates, so take their day
++    hols = frozenset(h.date() if isinstance(h, datetime) else h for h in holidays)
+     full_weeks, rest = divmod(r.days, 7)
+     count = full_weeks * 5
+     day = r.start + timedelta(days=full_weeks * 7)
+diff --git a/tests/test_calendar.py b/tests/test_calendar.py
+index c7d4929..ec5dc2f 100644
+--- a/tests/test_calendar.py
++++ b/tests/test_calendar.py
+@@ -1,4 +1,4 @@
+-from datetime import date
++from datetime import date, datetime
+ 
+ from spans import DateRange, add_business_days, business_days, split_by_month
+ import pytest
+@@ -61,3 +61,8 @@ def test_split_by_month_across_year():
+ def test_split_by_month_within_month():
+     r = DateRange(date(2026, 3, 2), date(2026, 3, 9))
+     assert split_by_month(r) == [r]
++
++
++def test_business_days_accepts_datetime_holidays():
++    r = DateRange(date(2026, 1, 5), date(2026, 1, 12))
++    assert business_days(r, holidays=[datetime(2026, 1, 7, 9, 30)]) == 4
