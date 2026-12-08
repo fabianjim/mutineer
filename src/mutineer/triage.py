@@ -8,8 +8,13 @@ Each mutant's status in each result (``"all"`` and ``"rule"``) falls into one gr
 - **I**: anything else (timeout, suspicious, segfault, skipped, interrupted, not checked),
   or a rule-covered mutant with no rule result.
 
-A function is *rule-covered* when one of the tests that cover it (``tests_by_function``,
-from the stats run) has a rule id in the rule map. Its mutants are judged by both results:
+A function is *rule-covered* when some rule owns it: one of the rule's tests runs it
+beneath the rule's seam, as recorded in the stats run (``EngineRun.rule_owners``; a rule
+with no seam owns every function its tests cover). A finding's rules are the owning rules,
+and its rule tests the owning tests. A rule test that only runs a function, outside its
+seam, doesn't make it rule-covered. A run stored before ownership existed
+(``rule_owners`` is None) falls back to the rule map: every rule test covering the function
+owns it. Rule-covered mutants are judged by both results:
 
 ========  =========  =========================================
 all       rule       finding
@@ -64,7 +69,7 @@ rejected   ``survivor_rule``       WARN, agent      reruns it        survived
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -172,13 +177,11 @@ def triage(
     rules: RulesFile,
     *,
     ledger: Ledger | None = None,
-    seam_reached: Callable[[str, str], bool] | None = None,
 ) -> Triage:
-    """Findings and scores for ``run``, with rule coverage from ``rule_map``.
+    """Findings and scores for ``run``, with rule coverage from ``run.rule_owners``.
 
-    ``seam_reached`` answers (seam, rule test node id) -> does that test exercise the seam
-    (``seams.seam_reach``). A ``survivor_rule`` whose rule tests never do names those
-    tests instead of the seam. Without it, every seam counts as reaching.
+    ``rule_map`` names the rule tests that run a function without owning it, and stands in
+    for ownership in a run stored without ``rule_owners``.
 
     With ``ledger``, the questions for a human carry their tests, any pending proposal or
     human answer, and a ``next_action`` naming the commands that answer them. Without it,
@@ -217,8 +220,9 @@ def triage(
         ref = refs.get(fn)
         fn_mutants = by_function.get(fn, [])
         covering = run.tests_by_function.get(fn, [])
-        rule_tests = [t for t in covering if rule_map.get(t)]
-        rule_ids = sorted({i for t in rule_tests for i in rule_map[t]})
+        owners = _owners(run, fn, covering, rule_map)
+        rule_tests = sorted(owners)
+        rule_ids = sorted({i for ids in owners.values() for i in ids})
 
         if fn in unreached:
             unreached_findings.append(_unreached(fn, ref, fn_mutants))
@@ -228,7 +232,8 @@ def triage(
             lost = [m for m in fn_mutants if status_group(_status(m.all)) in _LOST]
             unsure = [m for m in fn_mutants if status_group(_status(m.all)) == "I"]
             if lost:
-                finding = _unowned(fn, ref, lost)
+                runners = sorted(t for t in covering if rule_map.get(t))
+                finding = _unowned(fn, ref, lost, runners)
                 if ledger is not None:
                     finding = _with_ledger(finding, ref, sorted(covering), ledger)
                 unowned.append(finding)
@@ -239,7 +244,7 @@ def triage(
         any_rule_covered = True
         impl_only: list[_Mutant] = []
         unsure = []
-        reach: list[_Reach] | None = None
+        reach = _reach(rule_ids, owners, rules_by_id)
         for m in fn_mutants:
             a, r = status_group(_status(m.all)), status_group(_status(m.rule))
             if r == "K":
@@ -251,8 +256,6 @@ def triage(
             elif a == "K" and r in _LOST:
                 impl_only.append(m)
             elif a in _LOST:  # r is lost too here
-                if reach is None:
-                    reach = _seam_reach(rule_ids, rule_tests, rule_map, rules_by_id, seam_reached)
                 finding = _survivor_rule(m, ref, rule_ids, rule_tests, rules_by_id, reach)
                 dispute = disputes.get(m.key) if m.key is not None else None
                 if dispute is None:
@@ -364,39 +367,42 @@ def _count(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+def _owners(
+    run: EngineRun, fn: str, covering: list[str], rule_map: RuleMap
+) -> dict[str, list[str]]:
+    """Rule test -> the rule ids it owns ``fn`` for.
+
+    From ``run.rule_owners``; in a run stored without it, every covering rule test owns
+    ``fn`` for all its ids in ``rule_map``.
+    """
+    if run.rule_owners is None:
+        return {t: sorted(rule_map[t]) for t in covering if rule_map.get(t)}
+    return dict(run.rule_owners.get(fn, {}))
+
+
 @dataclass(frozen=True)
 class _Reach:
-    """Whether rule ``rule_id``'s seam reaches a function, and its tests that cover it."""
+    """Rule ``rule_id``'s seam (it reaches the function when there is one) and its owning tests."""
 
     rule_id: str
     seam: str | None
-    reaches: bool
     tests: list[str]
 
+    @property
+    def reaches(self) -> bool:
+        return self.seam is not None
 
-def _seam_reach(
-    rule_ids: list[str],
-    rule_tests: list[str],
-    rule_map: RuleMap,
-    rules_by_id: dict[str, Rule],
-    seam_reached: Callable[[str, str], bool] | None,
+
+def _reach(
+    rule_ids: list[str], owners: dict[str, list[str]], rules_by_id: dict[str, Rule]
 ) -> list[_Reach]:
-    """Per rule: its seam reaches when one of its covering tests mentions it.
-
-    A rule with no seam never reaches. With no ``seam_reached``, every seam reaches.
-    """
+    """Per owning rule: its seam, and its tests that own the function."""
     out = []
     for rule_id in rule_ids:
         rule = rules_by_id.get(rule_id)
         seam = rule.seam if rule is not None and rule.seam else None
-        tests = sorted(t for t in rule_tests if rule_id in rule_map.get(t, []))
-        if seam is None:
-            reaches = False
-        elif seam_reached is None:
-            reaches = True
-        else:
-            reaches = any(seam_reached(seam, t) for t in tests)
-        out.append(_Reach(rule_id, seam, reaches, tests))
+        tests = sorted(t for t, ids in owners.items() if rule_id in ids)
+        out.append(_Reach(rule_id, seam, tests))
     return out
 
 
@@ -408,12 +414,6 @@ def _survivor_guidance(reach: list[_Reach], where: str) -> str:
         if r.reaches:
             parts.append(
                 f"Test {r.rule_id} through `{r.seam}` so that this change to {where} fails."
-            )
-        elif r.seam is not None:
-            parts.append(
-                f"`{r.seam}` doesn't reach this code; {r.rule_id}'s tests that do are {tests}. "
-                f"Test the promised behaviour the way they do, so that this change to {where} "
-                "fails."
             )
         else:
             parts.append(
@@ -538,8 +538,8 @@ def _guarded(
         rules=rule_ids,
         location=_span(ref, mutants),
         message=(
-            f"Only an implementation test catches {_count(len(mutants), 'mutant')} in "
-            f"{_name(fn, ref)}; no {rules_text} test does."
+            f"Only tests that don't own {_name(fn, ref)} catch "
+            f"{_count(len(mutants), 'mutant')} in it; no {rules_text} test that owns it does."
         ),
         evidence={"function": fn, "mutants": [m.evidence() for m in mutants]},
         next_action=(
@@ -568,17 +568,27 @@ def _inconclusive(
     )
 
 
-def _unowned(fn: str, ref: FunctionRef | None, mutants: list[_Mutant]) -> Finding:
+def _unowned(
+    fn: str, ref: FunctionRef | None, mutants: list[_Mutant], runners: list[str]
+) -> Finding:
+    """``runners``: the rule tests that run ``fn`` without owning it."""
+    survived = f"{_count(len(mutants), 'mutant')} in {_name(fn, ref)} survived"
+    if runners:
+        shown = ", ".join(runners[:3])
+        if len(runners) > 3:
+            shown += f" and {len(runners) - 3} more"
+        message = (
+            f"{survived}; no rule owns it (rule tests {shown} run it, but not beneath their seams)."
+        )
+    else:
+        message = f"{survived}, and no rule test covers it."
     return Finding(
         check="mutation",
         kind="survivor_unowned",
         severity=Severity.INFO,
         audience=Audience.HUMAN,
         location=_span(ref, mutants),
-        message=(
-            f"{_count(len(mutants), 'mutant')} in {_name(fn, ref)} survived, and no rule "
-            "test covers it."
-        ),
+        message=message,
         evidence={"function": fn, "mutants": [m.evidence() for m in mutants]},
         next_action="Is this behaviour a promise? If so, add a rule.",
     )

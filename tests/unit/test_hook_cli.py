@@ -10,6 +10,7 @@ import io
 import json
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -122,7 +123,9 @@ class Engine:
         self.tests = tests
         self.runs = 0
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         self.runs += 1
         results = [
             _result(n, kind, status)
@@ -389,10 +392,12 @@ def test_codex_runs_in_the_session_cwd_from_a_subdirectory(
 class NoisyEngine(Engine):
     """Prints to stdout from Python and from a subprocess, as mutmut and pytest do."""
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         print("noise from python")
         subprocess.run([sys.executable, "-c", "print('noise from a child')"], check=True)
-        return super().run(diff, rule_map, root)
+        return super().run(diff, rule_map, root, seams=seams)
 
 
 def test_nothing_but_the_answer_reaches_stdout(

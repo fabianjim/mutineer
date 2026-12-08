@@ -76,6 +76,7 @@ INSTANCES = [
         unreached=["shop.pricing.x_new"],
         results=[RESULT],
         tests_by_function={"shop.cart.xǁCartǁadd": ["tests/test_cart.py::test_cart"]},
+        rule_owners={"shop.cart.xǁCartǁadd": {"tests/test_cart.py::test_cart": ["CART-001"]}},
         duration_s=1.5,
     ),
     FINDING,
@@ -160,3 +161,10 @@ def test_schema_file_matches_the_models():
     assert json.loads(SCHEMA_FILE.read_text(encoding="utf-8")) == verdict_json_schema(), (
         "run `uv run python scripts/export_schema.py`"
     )
+
+
+def test_an_engine_run_stored_before_rule_owners_loads_as_none():
+    (run,) = [i for i in INSTANCES if isinstance(i, EngineRun)]
+    stored = json.loads(run.model_dump_json())
+    del stored["rule_owners"]
+    assert EngineRun.model_validate(stored).rule_owners is None

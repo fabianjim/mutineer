@@ -30,7 +30,7 @@ on, verified against mutmut 3.8.1. When upgrading mutmut, check each one again: 
   raw pytest exit codes passing unchanged through `ForkRunner.submit`,
   `ForkServerRunner._forkserver_main` and `mutmut.__main__._register_mutant_result` into
   `.meta`, and `mutmut.stats.status_by_exit_code` tolerating an unknown code (see "Rule
-  tests first").
+  tests first"); for seam ownership, the six points listed under "Seam ownership".
 - **Scope to files** with `only_mutate`. An empty `only_mutate` means every file matches, so
   never pass it empty.
 - **Scope to functions** with fnmatch globs: `mutmut run "shop.pricing.x_discount__mutmut_*"`.
@@ -217,6 +217,78 @@ The forced-fail run and the unmutated checks of functions with no survivor run r
 too, so the checks see the order the mutants saw. A mutant caught only by implementation
 tests now waits for every rule test first. `recheck` still runs mutmut with
 `-p mutineer --mutineer-rule-only` and without the switch.
+
+## Seam ownership
+
+mutmut's stats run records every test that executes a function at any depth, so a rule
+test that reaches a base class's code only through a subclass (`fields.Enum(...)` calling
+`super().__init__`) covers it as much as its own code. With `--mutineer-owners
+'{"seams": {"RULE-ID": "dotted.path", ...}}'` (a launcher argument of `run`, never an
+environment variable, which would leak into processes the tests start; it needs
+`--mutineer-rule-first`), the launcher records which rule tests **own** each changed
+function: a rule test owns function F for rule R when R's seam frame is on the call stack
+as F's trampoline is entered, F's own frame included.
+
+- **Recording.** The launcher replaces `mutmut.mutation.trampoline.record_trampoline_hit`;
+  mutmut's own recording runs first. The trampoline frame is `sys._getframe(1)` inside it,
+  and its `args` holds the positional arguments, `self` or `cls` included. The current test
+  comes from a `pytest_runtest_protocol` hookwrapper added to stats sessions through the
+  `execute_pytest` wrapper; its id is `item.nodeid` without the `mutants/` prefix, as
+  mutmut records it, and its rule ids come from its `rule` marks.
+- **Function or method seam.** Resolved at runtime with `inspect.getattr_static` (a
+  re-export resolves to the defining code). Its codes are the function's own, those on its
+  `__wrapped__` chain except mutmut's trampoline wrapper (shared by every mutated
+  function), and in a mutated file its `__mutmut_orig` copy (`x_f__mutmut_orig` or
+  `Class.xǁClassǁm__mutmut_orig`), which is what runs. A property seam resolves to its
+  accessors.
+- **Class seam.** A method frame (a class part in `co_qualname`, none under `<locals>`) is
+  a seam frame when it is defined in the seam's body (static and class methods included),
+  or its first argument is an instance or subclass of the seam and the method's class is in
+  that object's MRO (inherited methods count; inherited static methods don't). The MRO is
+  taken from `type(obj)`, so a mock with a `spec` doesn't pass for an instance.
+- **Constructors** (`__init__`, `__new__`, `__post_init__`) are never seam frames. An
+  `__init__` or `__post_init__` running on an object cancels every seam frame beneath it
+  whose `self` is that object, so `self.helper()` from a constructor isn't owned. A
+  constructor defined in the seam's own body owns its own lines (F's `self` is `args[0]`).
+- **Not resolved.** A seam whose module isn't in `sys.modules` owns nothing for that hit
+  and is tried again on the next (nothing is ever imported). A seam that resolves to
+  anything else (a missing attribute, a variable, a `functools.partial`) is unresolved:
+  its rule owns every function its tests cover, as a rule without a seam does, and it is
+  listed in the owners file with the reason. Hits outside a test (at import) own nothing.
+- **Cost.** A walk runs only in a test with a seamed rule, and not once (F, test) is owned
+  by all its seamed rules. It stops at the first `_pytest` or `pluggy` frame. Each code
+  object is classified once, and each frame's summary (the rules owned above it, and the
+  objects a constructor above it runs on) is cached for the test, keyed by the frame's
+  identity with a reference to it, never for a generator or coroutine frame (it resumes
+  under other callers), and bounded. A hot recursive function then walks about 4 frames a
+  hit.
+- **Transport.** Each stats child adds its ownership, each test's rule ids and each seam's
+  state to its payload under a key popped before `StatsResult.from_dict`; under
+  `forkserver` the stats run is then split even as one chunk. The launcher merges them,
+  adds the seamless and unresolved rules for each function and covering test in the merged
+  test map, and writes `mutants/mutineer-owners.json`: `{"owners": {function: {test:
+  [rule ids]}}, "unresolved": {rule: reason}}`, the same under `fork` and `forkserver`.
+- **Mutants.** The merged map is a launcher global; `runner.startup()` runs after the stats
+  run in `mutmut.__main__._run`, so every mutant process inherits it. The rule-first
+  plugin moves the tests owning the mutant's function (from `MUTANT_UNDER_TEST`) first,
+  keeping the order inside each group, and exits 40 only when an owning test fails first;
+  a non-owning rule test failing first leaves 1. The unmutated checks run with
+  `MUTANT_UNDER_TEST=""`, so each forked check child is told its function in a global.
+  `recheck`'s rule pass works the same way with `-p mutineer --mutineer-rule-only`.
+
+Coupling, checked unchanged on mutmut 3.8.1, 3.10.0 and main @ 7b16732:
+
+1. `mutmut.mutation.trampoline.record_trampoline_hit(name, caller=None)` is a module
+   global the trampoline looks up on every call (replaced);
+2. the trampoline frame is `sys._getframe(1)` of it, and its local `args` holds the
+   positional arguments, `self`/`cls` included;
+3. the `__mutmut_orig` copies, `mangle_function_name` and `CLASS_NAME_SEPARATOR = "ǁ"`;
+4. `functools.wraps` on the trampoline wrapper (`__wrapped__`);
+5. `runner.startup()` runs after the stats run in `mutmut.__main__._run`;
+6. `item.nodeid` with the `mutants/` prefix stripped is mutmut's test id.
+
+mutmut main adds `reachability.py` (`sys.monitoring`), which changes which tests run per
+mutant; it doesn't conflict.
 
 ## Temp dirs
 

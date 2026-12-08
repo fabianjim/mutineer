@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,9 @@ class EmptyEngine:
     def __init__(self) -> None:
         self.runs = 0
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         self.runs += 1
         return EngineRun(
             baseline_failed=False,

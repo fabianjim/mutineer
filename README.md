@@ -195,16 +195,17 @@ can't mutate (decorated functions, module-level code, excluded files) are report
 
 ### Who gets what
 
-In a function a rule test covers, each mutant runs once against all its tests, rule tests
-first, so Mutineer knows whether all tests catch it and whether rule tests alone do.
+In a function a rule owns (one of its tests runs it beneath the rule's seam), each mutant
+runs once against all its tests, the owning rule tests first, so Mutineer knows whether all
+tests catch it and whether the owning rule tests alone do.
 
-| All tests | Rule tests only | Finding | For |
+| All tests | Owning rule tests | Finding | For |
 |---|---|---|---|
 | caught | caught | none | |
 | caught | survives | `guarded_by_impl_only`: is this part of the rule? | human |
 | survives | survives | `survivor_rule`: test the rule through its seam | agent |
 
-Survivors in code no rule covers become `survivor_unowned` ("Is this behaviour a
+Survivors in code no rule owns become `survivor_unowned` ("Is this behaviour a
 promise?"), and a changed function no test reaches is `unreached`. Both are for a human.
 A `survivor_rule` the agent disputed becomes `mutant_disputed`, for a human to confirm or
 reject; a rejected one goes back to the agent.

@@ -13,10 +13,15 @@ Invariants:
   (``run``, ``recheck``, ``hook stop``) remove it when they finish, because the user's own
   plain ``pytest`` would collect mutmut's copy of ``tests/`` there.
 - **One pass in ``run``**: every mutant of the changed functions against all their
-  covering tests, rule tests first in every session but the stats run. A mutant's
-  ``"rule"`` result (rule-covered functions only) comes from the same exit code: 40, a
-  rule test failed first, is killed; 1, another test failed first, is survived (see
-  ``rule_status_for_exit_code``). ``rerun`` is a rule pass with ``RULE_PASS_ARGS``.
+  covering tests, the owning rule tests first in every session but the stats run. A rule
+  test owns a function for a rule when it runs the function beneath the rule's seam (a
+  rule with no seam, or an unresolved one, owns every function its tests cover); the
+  launcher records it in the stats run (``mutants/mutineer-owners.json``) and it is kept
+  as ``EngineRun.rule_owners``. A function is rule-covered when some rule owns it. A
+  mutant's ``"rule"`` result (rule-covered functions only) comes from the same exit code:
+  40, an owning test failed first, is killed; 1, another test failed first, is survived
+  (see ``rule_status_for_exit_code``). ``rerun`` is a rule pass with ``RULE_PASS_ARGS``,
+  ordered and counted the same way.
 - **Read only what was asked, right after asking** (ENGINE-002): results come from the
   ``.meta`` keys of the functions requested in that call, read before the next call. The
   same goes for ``mutmut show``: it needs that call's mutated files in ``mutants/``.
@@ -32,7 +37,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from glob import escape as glob_escape
 from pathlib import Path
@@ -148,7 +153,9 @@ class MutmutEngine:
 
     # ---- public API ----
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         started = time.monotonic()
         root = root.resolve()
         cfg = self.preflight(root)
@@ -166,6 +173,7 @@ class MutmutEngine:
         def finish(**kwargs: Any) -> EngineRun:
             kwargs.setdefault("results", [])
             kwargs.setdefault("tests_by_function", {})
+            kwargs.setdefault("rule_owners", {})
             return EngineRun(
                 functions=functions,
                 unmeasured=changed.unmeasured,
@@ -179,7 +187,9 @@ class MutmutEngine:
 
         wipe_mutants(root)
         files = changed.files
-        one = self._mutmut_run(root, files, functions, cfg.pytest_add_cli_args, rule_first=True)
+        one = self._mutmut_run(
+            root, files, functions, cfg.pytest_add_cli_args, rule_first=True, seams=seams
+        )
         if one.kind == "baseline_failed":
             return finish(baseline_failed=True, baseline_output=one.output)
         if one.kind == "no_tests":
@@ -198,27 +208,30 @@ class MutmutEngine:
 
         tests_by_function = one.tests_by_function
         unreached = [f.mutmut_name for f in functions if not tests_by_function.get(f.mutmut_name)]
-        rule_covered = [
-            f
-            for f in functions
-            if any(rule_map.get(t) for t in tests_by_function.get(f.mutmut_name, []))
-        ]
+        rule_owners = _read_owners(root, functions, rule_map)
+        rule_covered = [f for f in functions if f.mutmut_name in rule_owners]
         results = rule_first_results(one.exit_codes, functions, rule_covered)
         return finish(
             baseline_failed=False,
             unreached=unreached,
             results=self._with_details(root, results, functions),
             tests_by_function=tests_by_function,
+            rule_owners=rule_owners,
         )
 
-    def rerun(self, names: list[str], rule_map: RuleMap, root: Path) -> EngineRun:
+    def rerun(
+        self, names: list[str], rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         """Rule pass only, for exactly ``names``.
 
         mutmut runs every mutant of the names' functions (per-function globs, because an
         exact name raises ``KeyError`` when its function has no stats entry), but only the
         requested names are reported. A name mutmut no longer generates (its function
         changed or vanished) is reported as ``not_checked``. ``rule_map`` is unused: the
-        rule pass selects rule tests with the plugin's ``--mutineer-rule-only``.
+        rule pass selects rule tests with the plugin's ``--mutineer-rule-only``. With
+        ownership from ``seams`` as in ``run``, a mutant is killed only when a test that owns
+        its function fails first (40); a rule test that doesn't own it failing gives 1,
+        survived.
         """
         del rule_map
         started = time.monotonic()
@@ -270,7 +283,12 @@ class MutmutEngine:
 
         wipe_mutants(root)
         rule_pass = self._mutmut_run(
-            root, sorted({r.file for r in refs}), refs, [*cfg.pytest_add_cli_args, *RULE_PASS_ARGS]
+            root,
+            sorted({r.file for r in refs}),
+            refs,
+            [*cfg.pytest_add_cli_args, *RULE_PASS_ARGS],
+            rule_first=True,
+            seams=seams,
         )
         if rule_pass.kind == "baseline_failed":
             return finish([], baseline_failed=True, baseline_output=rule_pass.output)
@@ -287,7 +305,11 @@ class MutmutEngine:
             ]
         else:
             results = [
-                r for r in _results(rule_pass.exit_codes, refs, "rule") if r.name in live_names
+                r
+                for r in _results(
+                    rule_pass.exit_codes, refs, "rule", status=rule_status_for_exit_code
+                )
+                if r.name in live_names
             ]
         return finish(self._with_details(root, results, refs), baseline_failed=False)
 
@@ -352,11 +374,14 @@ class MutmutEngine:
         pytest_args: list[str],
         *,
         rule_first: bool = False,
+        seams: Mapping[str, str] | None = None,
     ) -> _Pass:
         """One ``mutmut run`` over ``functions``, read immediately.
 
         With ``rule_first``, the launcher runs rule tests first and a session whose first
-        failing test is a rule test exits ``_launch.EXIT_RULE_KILLED``.
+        failing test is a rule test exits ``_launch.EXIT_RULE_KILLED``. With ``seams`` too
+        (needs ``rule_first``), it records ownership in the stats run, runs the owning tests
+        first, and exits 40 only when an owning test fails first.
         """
         assert files and functions, "never call mutmut with an empty scope"
         stats = root / "mutants" / "mutmut-stats.json"
@@ -369,6 +394,9 @@ class MutmutEngine:
         args = ["run"]
         if rule_first:
             args.append(_launch.RULE_FIRST)
+        if seams is not None:
+            assert rule_first, "ownership needs rule-first"
+            args += [_launch.OWNERS, json.dumps({"seams": dict(seams)}, sort_keys=True)]
         if self.max_children:
             args += ["--max-children", str(self.max_children)]
         args += [glob_escape(f.mutmut_name) + "__mutmut_*" for f in functions]
@@ -599,6 +627,33 @@ def _read_tests(root: Path, functions: Iterable[FunctionRef]) -> dict[str, list[
     return out
 
 
+def _read_owners(
+    root: Path, functions: Iterable[FunctionRef], rule_map: RuleMap
+) -> dict[str, dict[str, list[str]]]:
+    """The owners file, for the changed functions and the rule map's rule ids only.
+
+    Each test's owning rule ids are intersected with its ids in ``rule_map``; a test, or a
+    function, left with none is dropped.
+    """
+    path = root / "mutants" / _launch.OWNERS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        table = data["owners"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise EngineError(f"mutmut wrote no readable owners file ({exc})") from exc
+    out: dict[str, dict[str, list[str]]] = {}
+    for f in functions:
+        mine: dict[str, list[str]] = {}
+        for test, rules in (table.get(f.mutmut_name) or {}).items():
+            known = set(rule_map.get(test, ()))
+            kept = sorted(r for r in set(rules) if r in known)
+            if kept:
+                mine[test] = kept
+        if mine:
+            out[f.mutmut_name] = dict(sorted(mine.items()))
+    return out
+
+
 def _results(
     exit_codes: dict[str, int | None],
     functions: Iterable[FunctionRef],
@@ -625,8 +680,8 @@ def _results(
 def rule_status_for_exit_code(code: int | None) -> MutantStatus:
     """The ``"rule"`` status of a rule-covered mutant from its rule-first exit code.
 
-    40 (a rule test failed first) is killed; 1 (another test failed first, so every rule
-    test, run before it, passed) and 0 are survived; any other code means what it means
+    40 (a test owning its function failed first) is killed; 1 (another test failed first, so
+    every owning test, run before it, passed) and 0 are survived; any other code means what it means
     for the ``"all"`` result.
     """
     if code == 1:

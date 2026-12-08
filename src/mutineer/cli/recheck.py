@@ -13,12 +13,18 @@ from pathlib import Path
 import typer
 
 from mutineer import gitdiff, state
-from mutineer.cli.run import OutputFormat, emit, make_engine, remove_mutants, static_checks
+from mutineer.cli.run import (
+    OutputFormat,
+    emit,
+    make_engine,
+    remove_mutants,
+    rule_seams,
+    static_checks,
+)
 from mutineer.config import load_config
 from mutineer.errors import MutineerError, NeedsHumanError
 from mutineer.ledger import Ledger, load_disputes
 from mutineer.models import EngineRun
-from mutineer.seams import seam_reach
 from mutineer.triage import disputed_names, triage
 from mutineer.verdict import decide, exit_code
 
@@ -71,7 +77,8 @@ def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: 
     if not suite_failed:
         merged = last.engine_run
         if names:
-            rerun = make_engine().rerun(names, checked.rule_map, root)
+            seams = rule_seams(checked.rules)
+            rerun = make_engine().rerun(names, checked.rule_map, root, seams=seams)
             merged = merge_rerun(merged, rerun)
             suite_failed = rerun.baseline_failed
         result = triage(
@@ -79,7 +86,6 @@ def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: 
             checked.rule_map,
             checked.rules,
             ledger=checked.ledger,
-            seam_reached=seam_reach(root),
         )
         findings += result.findings
         rule_score, diff_score = result.rule_score, result.diff_score

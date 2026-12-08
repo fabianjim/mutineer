@@ -344,7 +344,9 @@ def test_clean_and_forced_fail_runs_use_only_covering_tests(
     assert len(covering) < len(set(started(run_starts, "stats")))
     assert started(run_starts, "") == []
     forced = started(run_starts, "fail")
-    assert len(forced) == 1 and forced[0] in rule_covering  # rule tests first
+    # with ownership on, only a mutant's owning tests move first; the forced fail has no
+    # mutant, so it starts with any covering test
+    assert len(forced) == 1 and forced[0] in covering
 
     names = [r.name for r in by_run(run, "rule") if r.status == S]
     again = engine.rerun(names, ship_rule_map, root)
@@ -353,7 +355,7 @@ def test_clean_and_forced_fail_runs_use_only_covering_tests(
     (rerun_starts,) = logged_runs(log)
     assert started(rerun_starts, "") == []
     forced = started(rerun_starts, "fail")
-    assert len(forced) == 1 and forced[0] in rule_covering
+    assert len(forced) == 1 and forced[0] in rule_covering  # the rule pass runs rule tests only
 
 
 @pytest.mark.parametrize("isolation", ["fork", "forkserver"])

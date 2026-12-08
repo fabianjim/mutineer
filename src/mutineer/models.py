@@ -242,6 +242,11 @@ class EngineRun(_Model):
     results: list[MutantResult]
     tests_by_function: dict[str, list[str]]
     """From the all pass."""
+    rule_owners: dict[str, dict[str, list[str]]] | None = None
+    """Mangled function -> rule test node id -> the rule ids that test owns it for (runs it
+    beneath the rule's seam; a rule with no seam owns every function its tests cover). The
+    functions with an entry are the rule-covered ones. ``None`` in runs stored before it
+    existed, meaning "fall back to the rule map"."""
     duration_s: float
 
 

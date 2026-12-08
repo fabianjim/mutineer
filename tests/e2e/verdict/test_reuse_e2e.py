@@ -26,9 +26,9 @@ def count_engine_runs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     calls: list[Path] = []
     real = MutmutEngine.run
 
-    def spy(self: MutmutEngine, diff: Any, rule_map: Any, root: Path) -> Any:
+    def spy(self: MutmutEngine, diff: Any, rule_map: Any, root: Path, **kwargs: Any) -> Any:
         calls.append(root)
-        return real(self, diff, rule_map, root)
+        return real(self, diff, rule_map, root, **kwargs)
 
     monkeypatch.setattr(MutmutEngine, "run", spy)
     return calls

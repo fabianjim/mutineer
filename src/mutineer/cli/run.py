@@ -30,7 +30,6 @@ from mutineer.ledger import (
 from mutineer.models import Diff, EngineRun, Finding, RuleMap, RulesFile, Verdict
 from mutineer.reporters import agent, json, markdown, terminal
 from mutineer.rules import collect_rule_map, compare, load_rules, rule_findings
-from mutineer.seams import seam_reach
 from mutineer.triage import Triage, collection_failed, triage
 from mutineer.verdict import decide, exit_code
 
@@ -97,13 +96,14 @@ def _judge(root: Path, base: str | None, *, no_mutation: bool, no_reuse: bool) -
     engine_run: EngineRun | None = None
     result = Triage(findings=[], rule_score=None, diff_score=None)
     if not no_mutation and not checked.suite_broken:
-        engine_run = make_engine().run(checked.diff, checked.rule_map, root)
+        engine_run = make_engine().run(
+            checked.diff, checked.rule_map, root, seams=rule_seams(checked.rules)
+        )
         result = triage(
             engine_run,
             checked.rule_map,
             checked.rules,
             ledger=checked.ledger,
-            seam_reached=seam_reach(root),
         )
 
     verdict = decide(
@@ -158,6 +158,11 @@ def _last_state(root: Path) -> state.State | None:
 
 def make_engine() -> Engine:
     return MutmutEngine()
+
+
+def rule_seams(rules: RulesFile) -> dict[str, str]:
+    """Rule id -> seam, for the rules that name one: what the engine records ownership by."""
+    return {r.id: r.seam for r in rules.rules if r.seam}
 
 
 def remove_mutants(root: Path) -> None:

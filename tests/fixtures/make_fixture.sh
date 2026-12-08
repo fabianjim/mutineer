@@ -2,6 +2,7 @@
 # Builds the toy repo in a new directory with two commits:
 #   base  - shipping (guarded by rule SHIP-003), pricing, cart
 #   agent - an "agent" change: discount() edited, loyalty_points() added
+# and more branches below, each described where it is made
 # Usage: tests/fixtures/make_fixture.sh /path/to/new/dir
 set -euo pipefail
 D="${1:?usage: make_fixture.sh DIR}"
@@ -196,5 +197,78 @@ git checkout -qb agent-tamper-approved
 sed -i.bak 's/statement = "Orders of \$50 or more ship free"/statement = "Orders of $50 or more ship free; smaller orders pay a non-negative fee"/' .mutineer/rules.toml && rm .mutineer/rules.toml.bak
 git add -A && git commit -qm "rules: relax SHIP-003 (human approved)"
 
+# owners-base: a seam class GIFT-001 owns (GiftCard) on a base class it doesn't (Item);
+# run the two branches below with --base owners-base
+git checkout -q main && git checkout -qb owners-base
+cat > src/shop/cards.py <<'PY'
+def fee(amount):
+    return amount + 1
+
+
+class Item:
+    def __init__(self, name, price):
+        self.name = name
+        self.price = price
+
+
+class GiftCard(Item):
+    def __init__(self, value):
+        super().__init__("gift card", value)
+        self.balance = value
+
+    def redeem(self, amount):
+        if amount > self.balance:
+            raise ValueError("balance")
+        self.balance -= fee(amount)
+        return self.balance
+PY
+cat > tests/rules/test_cards_rules.py <<'PY'
+import pytest
+from shop.cards import GiftCard
+
+pytestmark = pytest.mark.rule("GIFT-001")
+
+
+def test_redeem_takes_the_amount_and_a_fee():
+    card = GiftCard(20)
+    assert card.name == "gift card"
+    assert card.redeem(5) == 14
+
+
+def test_redeem_never_overdraws():
+    with pytest.raises(ValueError):
+        GiftCard(5).redeem(6)
+PY
+cat >> .mutineer/rules.toml <<'TOML'
+
+[[rule]]
+id = "GIFT-001"
+statement = "Redeeming a gift card takes the amount plus a fee from its balance"
+seam = "shop.cards.GiftCard"
+TOML
+git add -A && git commit -qm "gift cards"
+
+# agent-base-ctor: only Item.__init__ changes; GIFT-001's tests run it, but only from
+# GiftCard's constructor, so GIFT-001 doesn't own it
+git checkout -qb agent-base-ctor
+sed -i.bak 's/        self.price = price/        self.price = round(price, 2)/' src/shop/cards.py && rm src/shop/cards.py.bak
+git add -A && git commit -qm "agent: round item prices"
+
+# agent-seam-ctor: GiftCard.__init__ gains a label no test pins, and fee() a rate that only
+# a GIFT-001 test through GiftCard.redeem catches
+git checkout -q owners-base && git checkout -qb agent-seam-ctor
+python3 - <<'PY'
+p = "src/shop/cards.py"
+s = open(p).read()
+s = s.replace("    return amount + 1\n", "    return amount + max(1, amount // 10)\n")
+s = s.replace(
+    "        self.balance = value\n",
+    "        self.balance = value\n        self.label = \"gift card \" + str(value)\n",
+)
+open(p, "w").write(s)
+PY
+git add -A && git commit -qm "agent: gift card label and a percentage fee"
+
 git checkout -q main
-echo "fixture ready in $D (branches: main, agent, agent-gap, agent-tamper, agent-tamper-approved)"
+echo "fixture ready in $D (branches: main, agent, agent-gap, agent-tamper, agent-tamper-approved,"
+echo "  owners-base, agent-base-ctor, agent-seam-ctor)"

@@ -7,6 +7,7 @@ checks, output) without running mutmut. The e2e tests run the real engine.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +62,9 @@ class FakeEngine:
         self.reruns: list[list[str]] = []
         self.runs = 0
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         self.runs += 1
         results = []
         for n, (a, r) in enumerate(
@@ -86,7 +89,9 @@ class FakeEngine:
             duration_s=0.5,
         )
 
-    def rerun(self, names: list[str], rule_map: RuleMap, root: Path) -> EngineRun:
+    def rerun(
+        self, names: list[str], rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         self.reruns.append(list(names))
         results = [
             _result(
@@ -271,6 +276,15 @@ def test_merge_replaces_only_the_rerun_rule_results() -> None:
     assert merged.tests_by_function == stored.tests_by_function
 
 
+def test_merge_keeps_the_stored_rule_owners() -> None:
+    owners = {FN: {RULE_TEST: ["SHIP-001"]}}
+    stored = FakeEngine().run(None, {}, Path())  # type: ignore[arg-type]
+    stored = stored.model_copy(update={"rule_owners": owners})
+    rerun = FakeEngine({f"{FN}__mutmut_1"}).rerun([f"{FN}__mutmut_1"], {}, Path())
+    assert rerun.rule_owners is None
+    assert recheck_cmd.merge_rerun(stored, rerun).rule_owners == owners
+
+
 ##
 # a test suite pytest can't collect
 
@@ -401,7 +415,9 @@ def test_an_answer_already_in_the_base_is_not_reported_again(
 class UnownedEngine(FakeEngine):
     """One survivor in ``double``, covered only by a test no rule marks."""
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         self.runs += 1
         result = _result(1, "all", "survived")
         return EngineRun(
@@ -589,17 +605,21 @@ class TreeEngine(FakeEngine):
         super().__init__()
         self.failure = failure
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         _plant_mutants(root)
         if self.failure is not None:
             raise self.failure
-        return super().run(diff, rule_map, root)
+        return super().run(diff, rule_map, root, seams=seams)
 
-    def rerun(self, names: list[str], rule_map: RuleMap, root: Path) -> EngineRun:
+    def rerun(
+        self, names: list[str], rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         _plant_mutants(root)
         if self.failure is not None:
             raise self.failure
-        return super().rerun(names, rule_map, root)
+        return super().rerun(names, rule_map, root, seams=seams)
 
 
 ENDINGS = [
@@ -707,10 +727,20 @@ class RecordingEngine(FakeEngine):
     def __init__(self) -> None:
         super().__init__()
         self.given: list[tuple[Diff, RuleMap, Path]] = []
+        self.seams: list[dict[str, str]] = []
 
-    def run(self, diff: Diff, rule_map: RuleMap, root: Path) -> EngineRun:
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
         self.given.append((diff, rule_map, root))
-        return super().run(diff, rule_map, root)
+        self.seams.append(dict(seams))
+        return super().run(diff, rule_map, root, seams=seams)
+
+    def rerun(
+        self, names: list[str], rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        self.seams.append(dict(seams))
+        return super().rerun(names, rule_map, root, seams=seams)
 
 
 def test_the_engine_gets_the_diff_and_the_rule_map(
@@ -759,16 +789,17 @@ def test_a_reused_verdict_reports_its_own_duration(
     assert {**second, "duration_s": None} == {**first, "duration_s": None}
 
 
-def test_a_survivor_says_when_no_rule_test_mentions_the_seam(
-    project: Any, engine: FakeEngine, capsys: Any
+def test_run_and_recheck_give_the_engine_the_seams_of_the_rules(
+    project: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project.write(".mutineer/rules.toml", RULES.replace("pkg.mod.double", "pkg.mod.halve"))
+    rules = RULES + '\n[[rule]]\nid = "DBL-002"\nstatement = "no seam"\n'
+    project.write(".mutineer/rules.toml", rules)
+    fake = RecordingEngine()
+    monkeypatch.setattr(run_cmd, "make_engine", lambda: fake)
+    monkeypatch.setattr(recheck_cmd, "make_engine", lambda: fake)
     assert main(["run", "--format", "json"]) == 0
-    out = json.loads(capsys.readouterr().out)
-    survivors = [f for f in out["findings"] if f["kind"] == "survivor_rule"]
-    assert survivors
-    for f in survivors:
-        assert f["evidence"]["seams"] == {"DBL-001": {"seam": "pkg.mod.halve", "reaches": False}}
+    assert main(["recheck", "--format", "json"]) == 0
+    assert fake.seams == [{"DBL-001": "pkg.mod.double"}] * 2
 
 
 @pytest.mark.rule("REUSE-001")

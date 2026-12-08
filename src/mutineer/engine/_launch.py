@@ -2,7 +2,8 @@
 
 Usage (always with the project root as the working directory)::
 
-    python -m mutineer.engine._launch '<json overrides>' run [--mutineer-rule-first] GLOB ...
+    python -m mutineer.engine._launch '<json overrides>' run [--mutineer-rule-first
+        [--mutineer-owners '{"seams": {"RULE-ID": "dotted.path", ...}}']] GLOB ...
     python -m mutineer.engine._launch '<json overrides>' show NAME [NAME ...]
     python -m mutineer.engine._launch '<json overrides>' mutineer-config
     python -m mutineer.engine._launch '<json overrides>' mutineer-functions FILE [FILE ...]
@@ -49,9 +50,39 @@ it: a session whose first failed report is a rule test's exits ``EXIT_RULE_KILLE
 instead of 1, so one pass tells "killed by a rule test" (40) from "killed only by
 another test" (1). The stats run, and so the test map, is untouched.
 
+``run --mutineer-owners '<json>'`` (needs ``--mutineer-rule-first``; stripped the same way)
+records seam ownership in the stats run. A rule test owns changed function F for rule R
+when R's seam frame is on the call stack as F's trampoline is entered, F's own frame
+included. The launcher replaces mutmut's ``record_trampoline_hit``: after mutmut's own
+recording it walks the stack from the trampoline frame up to the first ``_pytest`` or
+``pluggy`` frame, only when the current test (from a ``pytest_runtest_protocol``
+hookwrapper added to stats sessions) has a seamed rule, and not once (F, test) is owned by
+all of them. A function or method seam (resolved with ``inspect.getattr_static``, never
+importing) is its code, the codes on its ``__wrapped__`` chain but mutmut's trampoline
+wrapper, and its ``__mutmut_orig`` copy in a mutated file. A class seam's frames are the
+methods defined in its body (static and class methods too), and the methods whose first
+argument's MRO holds both the seam and the method's class (inherited methods count,
+inherited static methods don't). Constructors (``__init__``, ``__new__``,
+``__post_init__``) are never seam frames, and an ``__init__`` or ``__post_init__`` running
+on an object cancels the seam frames beneath it on that same object; one defined in the
+seam's body owns its own lines (F's ``self`` is the trampoline's ``args[0]``). A seam whose
+module isn't imported yet owns nothing for that hit and is tried again; one that resolves
+to anything else is unresolved and falls back to today's ownership (every function its
+tests cover), as rules without a seam do; hits outside a test own nothing. Classification
+is cached per code object, and summaries per frame (holding the frame, never a generator's
+or coroutine's, cleared after each test, bounded). Each stats child sends its ownership
+under a key of its payload, popped before ``StatsResult.from_dict``; under ``forkserver``
+the stats run is then always split, even as one chunk. The launcher merges it, adds the
+seamless and unresolved rules from the merged test map, writes
+``mutants/mutineer-owners.json`` (``{"owners": {function: {test: [rule ids]}},
+"unresolved": {rule: reason}}``) and keeps it in a global that every mutant process
+inherits. The rule-first plugin then moves the tests owning the mutant's function
+(``MUTANT_UNDER_TEST``) first, and exits 40 only when an owning test fails first.
+
 ``run`` checks, after a normal end of mutmut's mutant loop, the functions none of whose
 mutants survived: their covering tests run unmutated, in the order their mutants got them
-(rule tests first with ``--mutineer-rule-first``; 40 is a failure),
+(rule tests first with ``--mutineer-rule-first``, the owning tests with
+``--mutineer-owners``; 40 is a failure),
 each distinct list in its own forked child (at most ``max_workers`` at a time). Test
 pollution hidden in one stats child kills every mutant of a function falsely, because each
 mutant runs only its function's tests in a fresh process; a function with a survivor
@@ -104,7 +135,15 @@ passing unchanged through ``ForkRunner.submit`` (``os._exit(result)``),
 ``_register_mutant_result`` into ``.meta``'s ``exit_code_by_key``;
 ``mutmut.stats.status_by_exit_code`` tolerating an unknown code (a ``defaultdict``); and 40
 being unused by mutmut (33-37, 24, -24, 152, 255, -9, -11) and pytest (0-5). Checked on
-mutmut 3.8.1 and main @ 2c034f2. Exit codes
+mutmut 3.8.1 and main @ 2c034f2. Ownership relies on, checked on mutmut 3.8.1, 3.10.0 and
+main @ 7b16732: (1) ``mutmut.mutation.trampoline.record_trampoline_hit(name, caller=None)``,
+a module global the trampoline looks up on each call, replaced; (2) the trampoline frame
+being ``sys._getframe(1)`` of it, with a local ``args`` holding the positional arguments,
+``self``/``cls`` included; (3) the ``__mutmut_orig`` copies,
+``mutmut.mutation.trampoline_templates.mangle_function_name`` and ``CLASS_NAME_SEPARATOR =
+"ǁ"``; (4) ``functools.wraps`` on the trampoline wrapper (``__wrapped__``); (5)
+``runner.startup()`` running after the stats run in ``mutmut.__main__._run``; (6)
+``item.nodeid`` with the ``mutants/`` prefix stripped being mutmut's test id. Exit codes
 ``EXIT_VERSION`` and ``EXIT_CONFIG`` mean mutmut is out of range or has no usable
 ``source_paths``; the reason is on stderr.
 """
@@ -133,6 +172,12 @@ STATS_CHILDREN = 4
 """Most concurrent children for mutmut's stats run; more bought nothing."""
 RULE_FIRST = "--mutineer-rule-first"
 """The launcher argument of ``run`` that turns rule-first on; mutmut never sees it."""
+OWNERS = "--mutineer-owners"
+"""The launcher argument of ``run`` (with a JSON value) that turns ownership on."""
+OWNERS_FILE = "mutineer-owners.json"
+"""Under ``mutants/``: which tests own which function, for which rules."""
+_OWNERS_KEY = "mutineer_owners"
+"""The key a stats child's payload carries its ownership under."""
 MUTMUT_STATS = "stats"
 """mutmut's ``MUTANT_UNDER_TEST`` value for its stats run (``set_mutant_under_test``)."""
 EXIT_RULE_KILLED = 40
@@ -146,6 +191,14 @@ POLLUTED_KILLS = (
 )
 """The fixed start of the line naming a function whose unmutated check failed."""
 _GLOB_SUFFIX = "__mutmut_*"
+
+_OWNERSHIP: _Ownership | None = None
+"""With ``--mutineer-owners``: what each stats child records (each has its own copy)."""
+_OWNERS: dict[str, dict[str, list[str]]] | None = None
+"""With ``--mutineer-owners``: the merged ownership, set before mutmut starts its mutant runner,
+so every mutant process inherits it."""
+_CHECK_FUNCTION: str | None = None
+"""The function an unmutated check runs for, set in its forked child."""
 
 
 def version_ok(version: str) -> bool:
@@ -259,6 +312,11 @@ def main(argv: list[str]) -> None:
         return
     rule_first = RULE_FIRST in args
     args = [a for a in args if a != RULE_FIRST]
+    args, seams = _owners_argument(args)
+    if seams is not None:
+        if not rule_first:
+            _fail(EXIT_USAGE, f"{OWNERS} needs {RULE_FIRST}")
+        _record_ownership(seams)
     _scope_baseline_runs()
     _split_stats_run()
     check_full_kills = _watch_full_kills()
@@ -283,6 +341,55 @@ def main(argv: list[str]) -> None:
             shutil.rmtree(temp_root, ignore_errors=True)
     if code:
         raise SystemExit(code)
+
+
+def _owners_argument(args: list[str]) -> tuple[list[str], dict[str, str] | None]:
+    """Strip ``--mutineer-owners '<json>'`` from ``args``; return the rest and its seams."""
+    if OWNERS not in args:
+        return args, None
+    i = args.index(OWNERS)
+    if i + 1 >= len(args):
+        _fail(EXIT_USAGE, f"{OWNERS} needs a JSON value")
+    try:
+        value = json.loads(args[i + 1])
+    except json.JSONDecodeError as exc:
+        _fail(EXIT_USAGE, f"{OWNERS} is not JSON: {exc}")
+    seams = value.get("seams") if isinstance(value, dict) else None
+    if not isinstance(seams, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in seams.items()
+    ):
+        _fail(EXIT_USAGE, f'{OWNERS} must be {{"seams": {{"RULE-ID": "dotted.path", ...}}}}')
+    return args[:i] + args[i + 2 :], dict(seams)  # type: ignore[arg-type]
+
+
+def _record_ownership(seams: dict[str, str]) -> None:
+    """Record seam ownership in the stats run: wrap mutmut's ``record_trampoline_hit``.
+
+    The trampoline looks the name up in its module's globals on every call, so replacing
+    the global reaches every mutated function. The current test comes from
+    ``_ownership_plugin``, which ``_own_basetemp`` adds to stats sessions.
+    """
+    global _OWNERSHIP
+    from mutmut.mutation import trampoline
+
+    _OWNERSHIP = _Ownership(seams)
+    original = trampoline.record_trampoline_hit  # type: ignore[attr-defined]
+    trampoline.record_trampoline_hit = _ownership_hook(original, _OWNERSHIP)  # type: ignore[attr-defined]
+
+
+def _publish_owners(payloads: list[dict[str, Any]]) -> None:
+    """Merge the stats children's ownership, keep it for the mutants and write the owners file."""
+    global _OWNERS
+    from mutmut.state import state
+
+    assert _OWNERSHIP is not None
+    content = _merge_owners(
+        _OWNERSHIP.seams, payloads, dict(state().tests_by_mangled_function_name)
+    )
+    _OWNERS = content["owners"]
+    path = Path("mutants") / OWNERS_FILE
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(content, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _scope_baseline_runs() -> None:
@@ -361,7 +468,9 @@ def _own_basetemp(root: str, *, rule_first: bool = False) -> None:
     project sets is left alone.
 
     With ``rule_first``, every session but the stats run (``MUTANT_UNDER_TEST`` is
-    ``"stats"`` there, also while its tests are listed) also gets ``_rule_first_plugin``.
+    ``"stats"`` there, also while its tests are listed) also gets ``_rule_first_plugin``,
+    with the ownership once it is known. With ownership on, every stats session gets
+    ``_ownership_plugin``.
     """
     from mutmut.runners.harness import PytestRunner
 
@@ -377,8 +486,11 @@ def _own_basetemp(root: str, *, rule_first: bool = False) -> None:
                     config.option.basetemp = tempfile.mkdtemp(dir=root)
 
         plugins = [*(kwargs.get("plugins") or []), OwnBasetemp()]
-        if rule_first and os.environ.get("MUTANT_UNDER_TEST") != MUTMUT_STATS:
-            plugins.append(_rule_first_plugin())
+        stats = os.environ.get("MUTANT_UNDER_TEST") == MUTMUT_STATS
+        if rule_first and not stats:
+            plugins.append(_rule_first_plugin(owners=_OWNERS, function=_CHECK_FUNCTION))
+        if stats and _OWNERSHIP is not None:
+            plugins.append(_ownership_plugin(_OWNERSHIP))
         kwargs["plugins"] = plugins
         return int(original(self, params, **kwargs))
 
@@ -394,7 +506,9 @@ def _is_rule_test(item: Any) -> bool:
     return any(mark.args for mark in item.iter_markers("rule"))
 
 
-def _rule_first_plugin() -> Any:
+def _rule_first_plugin(
+    *, owners: dict[str, dict[str, list[str]]] | None = None, function: str | None = None
+) -> Any:
     """A pytest plugin that runs rule tests first and exits ``EXIT_RULE_KILLED`` for a rule kill.
 
     Its ``trylast`` ``pytest_collection_modifyitems`` moves the rule tests (``_is_rule_test``)
@@ -403,8 +517,23 @@ def _rule_first_plugin() -> Any:
     status 1 and the first failed report (setup, call or teardown: the reports that end a
     ``-x`` session; an xfail is reported as skipped) belongs to a rule test, it sets the
     status to ``EXIT_RULE_KILLED``. Call it only where pytest may be imported.
+
+    With ``owners`` (the merged ownership), the tests moved first, and the only ones whose
+    first failure exits ``EXIT_RULE_KILLED``, are those that own the function under test:
+    the mutant's, from ``MUTANT_UNDER_TEST``, else ``function`` (the unmutated check's). A
+    non-owning rule test failing first leaves exit 1.
     """
     import pytest
+
+    def owning_tests() -> Any:
+        assert owners is not None
+        name = function
+        mutant = os.environ.get("MUTANT_UNDER_TEST", "")
+        if "__mutmut_" in mutant:
+            from mutmut.utils.format_utils import mangled_name_from_mutant_name
+
+            name = mangled_name_from_mutant_name(mutant)
+        return owners.get(name, {}) if name else {}
 
     class RuleFirst:
         def __init__(self) -> None:
@@ -413,7 +542,11 @@ def _rule_first_plugin() -> Any:
 
         @pytest.hookimpl(trylast=True)
         def pytest_collection_modifyitems(self, items: list[Any]) -> None:
-            flags = [_is_rule_test(item) for item in items]
+            if owners is None:
+                flags = [_is_rule_test(item) for item in items]
+            else:
+                owning = owning_tests()
+                flags = [_test_id(item.nodeid) in owning for item in items]
             rule = [item for item, flag in zip(items, flags, strict=True) if flag]
             other = [item for item, flag in zip(items, flags, strict=True) if not flag]
             self.rule_ids = {item.nodeid for item in rule}
@@ -442,7 +575,8 @@ def _split_stats_run() -> None:
     non-zero code, so mutmut reports a failed stats run.
 
     Under ``forkserver`` the listing runs in mutmut's child, and with one chunk or fewer, or
-    for an incremental stats run, mutmut's own method runs unchanged. Under ``fork`` the
+    for an incremental stats run, mutmut's own method runs unchanged; with ownership on, even
+    one chunk runs split, because ownership comes back only in a child's payload. Under ``fork`` the
     listing and every stats run, even one chunk, run in forked children: the launcher is the
     process every mutant forks from, so no pytest session may run there (a test would run
     again in each mutant, and parametrize ids would be escaped twice in every later
@@ -459,7 +593,9 @@ def _split_stats_run() -> None:
         tests = list(tests) if tests is not None else None
         if tests:  # incremental: never for Mutineer
             return int(original(self, tests))
-        if min(self.max_workers, STATS_CHILDREN) <= 1:
+        # ownership comes back only through a split child's payload
+        split = _OWNERSHIP is not None
+        if not split and min(self.max_workers, STATS_CHILDREN) <= 1:
             return int(original(self, tests))
         try:
             ids = sorted(self.list_all_tests().ids)
@@ -467,7 +603,7 @@ def _split_stats_run() -> None:
             print(f"mutineer: listing the tests for mutmut's stats run failed: {exc}")
             return 1
         k = min(self.max_workers, STATS_CHILDREN, len(ids))
-        if k <= 1:  # no ids fails in mutmut's own run as it always did
+        if k < 1 or (k == 1 and not split):  # no ids fails in mutmut's own run as it always did
             return int(original(self, tests))
         code, _ = _stats_in_children(
             lambda: self.test_runner_class(**self.test_runner_args),
@@ -511,7 +647,9 @@ def _stats_in_children(
     ``make_runner`` gives the test runner, called in the child. With ``show_output``, each
     child's output is kept and printed, in chunk order, for the children that failed. A child
     that sent no result (it raised, crashed or was cut off) also gets a line naming its exit
-    code. Returns 0 only when every child sent a result and every result's exit code is 0,
+    code. With ownership on, each child's payload also carries its ownership, which is merged
+    and published (``_publish_owners``) once every child succeeded.
+    Returns 0 only when every child sent a result and every result's exit code is 0,
     and whether any child sent a result with a non-zero exit code: tests failed, rather than
     a child crashing.
     """
@@ -522,19 +660,26 @@ def _stats_in_children(
 
     def run_chunk(chunk: list[str]) -> dict[str, Any]:
         exit_code = make_runner().run_stats(tests=chunk)
-        return StatsResult(
+        sent: dict[str, Any] = StatsResult(
             exit_code=exit_code,
             tests_by_mangled_function_name=dict(state().tests_by_mangled_function_name),
             duration_by_test=dict(state().duration_by_test),
             stats_time=state().stats_time or 0.0,
             function_dependencies=dict(state().function_dependencies),
         ).to_dict()
+        if _OWNERSHIP is not None:
+            sent[_OWNERS_KEY] = _OWNERSHIP.payload()
+        return sent
 
     jobs = [functools.partial(run_chunk, chunk) for chunk in chunks]
     failed = 0
     tests_failed = False
+    payloads: list[dict[str, Any]] = []
     for code, sent, output in _in_children(jobs, limit=len(jobs), capture=show_output):
         try:
+            if isinstance(sent, dict) and _OWNERS_KEY in sent:
+                sent = dict(sent)
+                payloads.append(sent.pop(_OWNERS_KEY))
             result = StatsResult.from_dict(sent) if sent is not None else None
         except Exception:  # a cut-off result
             result = None
@@ -554,6 +699,8 @@ def _stats_in_children(
             state().function_dependencies[key] |= callers
         failed = failed or result.exit_code
         tests_failed = tests_failed or bool(result.exit_code)
+    if _OWNERSHIP is not None and not failed:
+        _publish_owners(payloads)
     return int(failed), tests_failed
 
 
@@ -653,9 +800,12 @@ def _watch_full_kills() -> Callable[[], int]:
     a time. Its sessions go through ``execute_pytest`` with ``MUTANT_UNDER_TEST=""``, so
     with rule-first on they run rule tests first, as the mutants did, and a rule test's
     failure exits ``EXIT_RULE_KILLED``: a failure like any other here, and a kill (not 0) in
-    the recorded codes. It returns 0 when all pass; otherwise it prints each failing check's
-    pytest output and a ``POLLUTED_KILLS`` line per function, and returns 1. A check that crashed
-    prints its own line instead, without ``POLLUTED_KILLS``, so the run fails as an error.
+    the recorded codes. With ownership on, the function's owning tests come first instead,
+    as for its mutants; the plugin can't read the function from ``MUTANT_UNDER_TEST``, so
+    the child sets ``_CHECK_FUNCTION`` before its session. It returns 0 when all pass;
+    otherwise it prints each failing check's pytest output and a ``POLLUTED_KILLS`` line per
+    function, and returns 1. A check that crashed prints its own line instead, without
+    ``POLLUTED_KILLS``, so the run fails as an error.
     """
     import functools
 
@@ -690,8 +840,10 @@ def _watch_full_kills() -> Callable[[], int]:
 
         return stop_all_workers
 
-    def run_unmutated(make_runner: Callable[[], Any], tests: list[str]) -> int:
+    def run_unmutated(make_runner: Callable[[], Any], tests: list[str], function: str) -> int:
+        global _CHECK_FUNCTION
         set_mutant_under_test("")  # mutmut's value for the clean run
+        _CHECK_FUNCTION = function  # in this forked child only: the rule-first plugin reads it
         return int(make_runner().run_tests(mutant_name=None, tests=tests))
 
     def check() -> int:
@@ -711,6 +863,8 @@ def _watch_full_kills() -> Callable[[], int]:
             tests = list(covering)
             if under_fork:
                 tests.sort(key=lambda t: durations[t])
+            if _OWNERS is not None:  # the plugin then moves this function's owning tests first
+                tests = _owning_first(tests, _OWNERS.get(function, {}))
             functions_by_tests.setdefault(tuple(tests), []).append(function)
         if not functions_by_tests:
             return 0
@@ -722,7 +876,11 @@ def _watch_full_kills() -> Callable[[], int]:
             return runner.test_runner_class(**runner.test_runner_args)
 
         lists = list(functions_by_tests)
-        jobs = [functools.partial(run_unmutated, make_runner, list(tests)) for tests in lists]
+        # every function of a list gets that same order from the plugin: give it the first
+        jobs = [
+            functools.partial(run_unmutated, make_runner, list(tests), functions_by_tests[tests][0])
+            for tests in lists
+        ]
         failed = 0
         for key, (code, sent, output) in zip(
             lists, _in_children(jobs, limit=runner.max_workers, capture=True), strict=True
@@ -750,6 +908,571 @@ def _watch_full_kills() -> Callable[[], int]:
         cls.startup = recording_startup(cls.startup)  # type: ignore[method-assign]
         cls.stop_all_workers = recording_stop(cls.stop_all_workers)  # type: ignore[method-assign]
     return check
+
+
+# ---- seam ownership ----
+
+_CONSTRUCTORS = frozenset({"__init__", "__new__", "__post_init__"})
+_CANCELLING = frozenset({"__init__", "__post_init__"})
+"""Constructors that run on an object; ``__new__`` gets the class."""
+_GENERATOR_FLAGS = 0x20 | 0x80 | 0x100 | 0x200
+"""``CO_GENERATOR``, ``CO_COROUTINE``, ``CO_ITERABLE_COROUTINE``, ``CO_ASYNC_GENERATOR``."""
+_STOP_MODULES = frozenset({"_pytest", "pluggy"})
+FRAME_CACHE_LIMIT = 4096
+"""Most frames remembered per test; past it the cache starts again."""
+_ORIG_SUFFIX = "__mutmut_orig"
+_MISSING: Any = object()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Seam:
+    """What a seam's dotted path resolved to.
+
+    ``kind`` is ``"codes"`` (a function, method or property: a frame running one of
+    ``codes`` is a seam frame), ``"class"`` (``cls``), ``"pending"`` (not found yet: its
+    module may not be imported yet) or ``"unresolved"`` (something else; ``reason`` says
+    what).
+    """
+
+    kind: str
+    codes: tuple[Any, ...] = ()
+    cls: Any = None
+    reason: str = ""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _CodeInfo:
+    """What one code object is, given the resolved seams; cached per code object.
+
+    ``seam_rules``: rules whose function seam runs this code. ``body_rules``: class seams
+    whose own body defines this method. ``mro_rules``: class seams this (non-static) method
+    is a seam frame of when its first argument's MRO holds both the seam and ``method_of``.
+    ``ctor_rules``: for a constructor, the class seams whose body defines it (it owns only
+    its own lines). Constructors have none of the other three.
+    """
+
+    code: Any  # kept, so its id isn't reused while it is cached
+    stop: bool = False
+    generator: bool = False
+    method_of: Any = None
+    static: bool = False
+    arg: str | None = None
+    ctor: bool = False
+    cancels: bool = False
+    seam_rules: frozenset[str] = frozenset()
+    body_rules: frozenset[str] = frozenset()
+    mro_rules: tuple[tuple[str, Any], ...] = ()
+    ctor_rules: tuple[tuple[str, Any], ...] = ()
+
+    @property
+    def neutral(self) -> bool:
+        return not (self.seam_rules or self.body_rules or self.mro_rules or self.cancels)
+
+
+_NEUTRAL_SUMMARY: tuple[frozenset[str], tuple[Any, ...]] = (frozenset(), ())
+
+
+def _unwrap_descriptor(obj: Any) -> Any:
+    if isinstance(obj, (staticmethod, classmethod)):
+        return obj.__func__
+    return obj
+
+
+def _real_name(name: str) -> str:
+    """A function's own name, also for mutmut's ``x_f__mutmut_orig`` and ``xǁCǁm__mutmut_orig``."""
+    if name.endswith(_ORIG_SUFFIX):
+        mangled = name[: -len(_ORIG_SUFFIX)]
+        if mangled.startswith("x_"):
+            return mangled[2:]
+        if mangled.startswith("xǁ"):
+            return mangled.rpartition("ǁ")[2]
+    return name
+
+
+def _mro_of(obj: Any) -> tuple[Any, ...]:
+    """The MRO an instance (its type's) or a class (its own) looks methods up in.
+
+    ``type(obj)``, never ``isinstance``: a mock with a ``spec`` claims to be an instance of
+    the spec, but none of its methods comes from it.
+    """
+    kind = type(obj)
+    if issubclass(kind, type):
+        return tuple(type.__dict__["__mro__"].__get__(obj))
+    return kind.__mro__
+
+
+class _Ownership:
+    """Which rule tests own which changed functions, recorded during the stats run.
+
+    A rule test owns function F for rule R when R's seam frame is on the call stack as F's
+    trampoline is entered, F's own frame included. ``seams`` maps each seamed rule to its
+    dotted path; the rest of the rules aren't this object's business (they own every
+    function their tests cover). ``hit`` is called for each trampoline hit with the
+    trampoline's frame; ``start_test`` and ``end_test`` bracket each test.
+    """
+
+    def __init__(self, seams: dict[str, str]) -> None:
+        self.seams = dict(seams)
+        self.state: dict[str, _Seam] = {rule: _Seam("pending") for rule in seams}
+        self.pending = set(seams)
+        self.owners: dict[str, dict[str, set[str]]] = {}
+        self.rules_by_test: dict[str, list[str]] = {}
+        self.test: str | None = None
+        self.wanted: frozenset[str] = frozenset()  # the current test's live seamed rules
+        self.frames_walked = 0
+        self._codes: dict[int, _CodeInfo] = {}
+        self._functions: dict[str, _CodeInfo | None] = {}
+        self._frames: dict[int, tuple[Any, tuple[frozenset[str], tuple[Any, ...]]]] = {}
+
+    # ---- tests ----
+
+    def start_test(self, test: str, rules: Sequence[str]) -> None:
+        self.test = test
+        self.rules_by_test[test] = sorted(set(rules))
+        self.wanted = frozenset(r for r in rules if r in self.seams)
+        self._frames.clear()
+
+    def end_test(self) -> None:
+        self.test = None
+        self.wanted = frozenset()
+        self._frames.clear()  # drops the frames, and what they hold
+
+    # ---- seams ----
+
+    def _resolve_pending(self) -> None:
+        changed = False
+        for rule in list(self.pending):
+            seam = _resolve_seam(self.seams[rule])
+            if seam.kind == "pending":
+                continue
+            self.state[rule] = seam
+            self.pending.discard(rule)
+            changed = True
+        if changed:  # every classification depends on the seams
+            self._codes.clear()
+            self._functions.clear()
+            self._frames.clear()
+
+    def finish(self) -> None:
+        """Turn seams still pending at the end into unresolved ones, with their reason."""
+        for rule in list(self.pending):
+            seam = _resolve_seam(self.seams[rule])
+            self.state[rule] = seam
+            self.pending.discard(rule)
+
+    # ---- hits ----
+
+    def hit(self, name: str, frame: Any) -> None:
+        """Record F (``name``, mutmut's mangled name) under the current test, if it owns it."""
+        test = self.test
+        if test is None or not self.wanted:
+            return
+        if self.pending:
+            self._resolve_pending()
+        live = frozenset(r for r in self.wanted if self.state[r].kind in ("codes", "class"))
+        if not live:
+            return
+        of_function = self.owners.setdefault(name, {})
+        have = of_function.get(test)
+        if have is not None and live <= have:
+            return
+        try:
+            owned = self._owned(name, frame) & live
+        except Exception:  # an object that breaks the walk: own as without a seam
+            owned = live
+        if owned:
+            of_function.setdefault(test, set()).update(owned)
+
+    def _owned(self, name: str, trampoline: Any) -> frozenset[str]:
+        chain: list[tuple[Any, _CodeInfo]] = []
+        summary = _NEUTRAL_SUMMARY
+        frame = trampoline
+        while frame is not None:
+            self.frames_walked += 1
+            cached = self._frames.get(id(frame))
+            if cached is not None and cached[0] is frame:
+                summary = cached[1]
+                break
+            info = self._info(frame.f_code, frame.f_globals)
+            if info.stop:
+                break
+            chain.append((frame, info))
+            frame = frame.f_back
+        for frame, info in reversed(chain):
+            if not info.neutral:
+                summary = self._step(info, _FrameArg(frame, info.arg), summary)
+            if not info.generator:  # a generator resumes under other callers
+                self._remember(frame, summary)
+        function = self._function_info(name)
+        if function is None:
+            return summary[0]
+        args = trampoline.f_locals.get("args", ())
+        first = args[0] if args else _MISSING
+        owned = self._step(function, _Value(first), summary)[0]
+        if function.ctor_rules and first is not _MISSING:
+            mro = _mro_of(first)
+            owned |= {rule for rule, seam in function.ctor_rules if seam in mro}
+        return owned
+
+    def _remember(self, frame: Any, summary: tuple[frozenset[str], tuple[Any, ...]]) -> None:
+        if len(self._frames) >= FRAME_CACHE_LIMIT:
+            self._frames.clear()
+        self._frames[id(frame)] = (frame, summary)
+
+    @staticmethod
+    def _step(
+        info: _CodeInfo, first: Any, summary: tuple[frozenset[str], tuple[Any, ...]]
+    ) -> tuple[frozenset[str], tuple[Any, ...]]:
+        """The summary beneath a frame running ``info``, from the summary above it.
+
+        A summary is the rules owned through a seam frame so far, and the objects a
+        constructor is running on (which cancel any seam frame beneath whose ``self`` they
+        are).
+        """
+        owned, building = summary
+        if info.ctor:
+            if info.cancels:
+                value = first.get()
+                if value is not _MISSING:
+                    building = (*building, value)
+            return owned, building
+        new = (info.seam_rules | info.body_rules) - owned
+        mro_rules = [(rule, seam) for rule, seam in info.mro_rules if rule not in owned]
+        if not new and not mro_rules:
+            return summary
+        value = _MISSING
+        if info.method_of is not None and not info.static:
+            value = first.get()
+            if building and any(value is obj for obj in building):
+                return summary  # a constructor on this very object is still running
+        if mro_rules and value is not _MISSING:
+            mro = _mro_of(value)
+            if info.method_of in mro:
+                new |= {rule for rule, seam in mro_rules if seam in mro}
+        if not new:
+            return summary
+        return owned | new, building
+
+    # ---- classification ----
+
+    def _info(self, code: Any, f_globals: dict[str, Any]) -> _CodeInfo:
+        cached = self._codes.get(id(code))
+        if cached is not None and cached.code is code:
+            return cached
+        info = self._classify(code, f_globals)
+        self._codes[id(code)] = info
+        return info
+
+    def _classify(self, code: Any, f_globals: dict[str, Any]) -> _CodeInfo:
+        module = f_globals.get("__name__")
+        if isinstance(module, str) and module.partition(".")[0] in _STOP_MODULES:
+            return _CodeInfo(code, stop=True)
+        generator = bool(code.co_flags & _GENERATOR_FLAGS)
+        name = _real_name(code.co_name)
+        arg = code.co_varnames[0] if code.co_argcount else None
+        method_of, static = _defining_class(code, f_globals)
+        ctor = name in _CONSTRUCTORS and arg is not None
+        if ctor:
+            ctor_rules: tuple[tuple[str, Any], ...] = ()
+            if method_of is not None:
+                ctor_rules = tuple(
+                    (rule, seam.cls)
+                    for rule, seam in self.state.items()
+                    if seam.kind == "class" and seam.cls is method_of
+                )
+            return _CodeInfo(
+                code,
+                generator=generator,
+                method_of=method_of,
+                arg=arg,
+                ctor=True,
+                cancels=name in _CANCELLING,
+                ctor_rules=ctor_rules,
+            )
+        seam_rules = frozenset(
+            rule
+            for rule, seam in self.state.items()
+            if seam.kind == "codes" and any(code is c for c in seam.codes)
+        )
+        body: set[str] = set()
+        mro: list[tuple[str, Any]] = []
+        if method_of is not None:
+            for rule, seam in self.state.items():
+                if seam.kind != "class":
+                    continue
+                if seam.cls is method_of:
+                    body.add(rule)
+                elif not static:
+                    mro.append((rule, seam.cls))
+        return _CodeInfo(
+            code,
+            generator=generator,
+            method_of=method_of,
+            static=static,
+            arg=arg if method_of is not None and not static else None,
+            seam_rules=seam_rules,
+            body_rules=frozenset(body),
+            mro_rules=tuple(mro),
+        )
+
+    def _function_info(self, name: str) -> _CodeInfo | None:
+        """F's own frame, from its mangled name: the ``__mutmut_orig`` copy's code."""
+        if name in self._functions:
+            return self._functions[name]
+        info = None
+        module_name, _, key = name.rpartition(".")
+        module = sys.modules.get(module_name)
+        if module is not None:
+            namespace: Any = vars(module)
+            if "ǁ" in key:
+                cls = namespace.get(key[key.index("ǁ") + 1 : key.rindex("ǁ")])
+                namespace = vars(cls) if isinstance(cls, type) else {}
+            orig = _unwrap_descriptor(namespace.get(key + _ORIG_SUFFIX))
+            code = getattr(orig, "__code__", None)
+            if code is not None:
+                info = self._info(code, vars(module))
+        self._functions[name] = info
+        return info
+
+    # ---- result ----
+
+    def payload(self) -> dict[str, Any]:
+        """What a stats child sends back: ownership, each test's rule ids, each seam's state."""
+        self.finish()
+        return {
+            "owners": {
+                function: {test: sorted(rules) for test, rules in tests.items() if rules}
+                for function, tests in self.owners.items()
+            },
+            "rules": self.rules_by_test,
+            "seams": {
+                rule: {"resolved": True}
+                if seam.kind in ("codes", "class")
+                else {"reason": seam.reason, "final": seam.kind == "unresolved"}
+                for rule, seam in self.state.items()
+            },
+        }
+
+
+class _FrameArg:
+    """A frame's first argument, read only when needed (``f_locals`` costs)."""
+
+    __slots__ = ("frame", "name")
+
+    def __init__(self, frame: Any, name: str | None) -> None:
+        self.frame, self.name = frame, name
+
+    def get(self) -> Any:
+        if self.name is None:
+            return _MISSING
+        return self.frame.f_locals.get(self.name, _MISSING)
+
+
+class _Value:
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+    def get(self) -> Any:
+        return self.value
+
+
+def _defining_class(code: Any, f_globals: dict[str, Any]) -> tuple[Any, bool]:
+    """The class whose body defines ``code``, and whether it is a static method there.
+
+    From ``co_qualname``: a class part, none of it under ``<locals>``, found from the
+    module's globals. ``(None, False)`` for anything else.
+    """
+    parts = code.co_qualname.split(".")
+    if len(parts) < 2 or "<locals>" in parts:
+        return None, False
+    obj = f_globals.get(parts[0])
+    for part in parts[1:-1]:
+        obj = vars(obj).get(part) if isinstance(obj, type) else None
+    if not isinstance(obj, type):
+        return None, False
+    return obj, isinstance(vars(obj).get(parts[-1]), staticmethod)
+
+
+def _resolve_seam(path: str) -> _Seam:
+    """Resolve a seam's dotted path with ``inspect.getattr_static``, never importing anything.
+
+    ``pending`` while no module on the path is in ``sys.modules``, or while a name is missing
+    from a module (it may be a submodule not imported yet).
+    """
+    import inspect
+    import types
+
+    parts = path.split(".")
+    for i in range(len(parts), 0, -1):
+        module = sys.modules.get(".".join(parts[:i]))
+        if module is not None:
+            break
+    else:
+        return _Seam("pending", reason=f"no module of {path} was imported during the stats run")
+    obj: Any = module
+    for j, part in enumerate(parts[i:], start=i):
+        try:
+            obj = inspect.getattr_static(obj, part)
+        except AttributeError:
+            where = ".".join(parts[: j + 1])
+            if isinstance(obj, types.ModuleType):
+                return _Seam("pending", reason=f"{where} was not found")
+            return _Seam("unresolved", reason=f"{where} was not found")
+    if isinstance(obj, type):
+        return _Seam("class", cls=obj)
+    if isinstance(obj, property):
+        codes = [c for f in (obj.fget, obj.fset, obj.fdel) if f is not None for c in _codes_of(f)]
+        return _Seam("codes", codes=tuple(codes))
+    func = _unwrap_descriptor(obj)
+    if isinstance(func, types.FunctionType):
+        return _Seam("codes", codes=tuple(_codes_of(func)))
+    return _Seam(
+        "unresolved",
+        reason=f"{path} is a {type(obj).__name__}, not a function, method, property or class",
+    )
+
+
+def _codes_of(func: Any) -> list[Any]:
+    """A function seam's codes: its own, its ``__wrapped__`` chain's, and its mutmut original.
+
+    mutmut's trampoline wrapper (``functools.wraps`` of the original) is left out: every
+    mutated function shares its code. In a mutated file the original never runs; its
+    ``__mutmut_orig`` copy does.
+    """
+    from mutmut.mutation import trampoline
+    from mutmut.mutation.trampoline_templates import mangle_function_name
+
+    wrapper_file = trampoline.__file__
+    codes: list[Any] = []
+    seen: set[int] = set()
+    current = func
+    mutated = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        code = getattr(current, "__code__", None)
+        if code is not None:
+            if code.co_filename == wrapper_file:
+                mutated = True
+            else:
+                codes.append(code)
+        current = getattr(current, "__wrapped__", None)
+    if mutated:
+        module = sys.modules.get(getattr(func, "__module__", None) or "")
+        parts = getattr(func, "__qualname__", "").split(".")
+        orig: Any = None
+        if module is not None and len(parts) == 1:
+            key = mangle_function_name(name=parts[0], class_name=None)
+            orig = vars(module).get(key + _ORIG_SUFFIX)
+        elif module is not None and len(parts) == 2:
+            cls = vars(module).get(parts[0])
+            if isinstance(cls, type):
+                key = mangle_function_name(name=parts[1], class_name=parts[0])
+                orig = vars(cls).get(key + _ORIG_SUFFIX)
+        code = getattr(_unwrap_descriptor(orig), "__code__", None)
+        if code is not None:
+            codes.append(code)
+    return codes
+
+
+def _ownership_hook(original: Callable[..., Any], ownership: _Ownership) -> Callable[..., Any]:
+    """A ``record_trampoline_hit`` that runs mutmut's own, then records ownership.
+
+    A hit while ``ownership.hit`` runs is the recorder's own doing, never the test's: it
+    gets mutmut's recording only. Without that, a recorder whose own code is mutated (when
+    Mutineer mutation-tests a change to this module) calls itself until ``RecursionError``.
+    """
+    busy = False
+
+    def record_trampoline_hit(name: str, caller: str | None = None) -> None:
+        nonlocal busy
+        original(name, caller=caller)
+        if busy or ownership.test is None or not ownership.wanted:
+            return
+        busy = True
+        try:
+            ownership.hit(name, sys._getframe(1))  # mutmut's trampoline
+        finally:
+            busy = False
+
+    return record_trampoline_hit
+
+
+def _ownership_plugin(ownership: _Ownership) -> Any:
+    """A stats-session pytest plugin that tells ``ownership`` which test is running."""
+    import pytest
+
+    class Ownership:
+        @pytest.hookimpl(hookwrapper=True)
+        def pytest_runtest_protocol(self, item: Any, nextitem: Any) -> Any:
+            rules = [str(a) for mark in item.iter_markers("rule") for a in mark.args]
+            ownership.start_test(_test_id(item.nodeid), rules)
+            try:
+                yield
+            finally:
+                ownership.end_test()
+
+    return Ownership()
+
+
+def _test_id(nodeid: str) -> str:
+    """mutmut's test id: the node id without a ``mutants/`` prefix."""
+    return nodeid.removeprefix("mutants/")
+
+
+def _merge_owners(
+    seams: dict[str, str],
+    payloads: list[dict[str, Any]],
+    tests_by_function: dict[str, set[str]],
+) -> dict[str, Any]:
+    """The owners file's content from each stats child's payload and mutmut's merged test map.
+
+    Seamed ownership comes from the payloads. A rule without a seam, or whose seam resolved
+    in no child, owns every function its tests cover, as without ownership.
+    """
+    owners: dict[str, dict[str, set[str]]] = {}
+    rules_by_test: dict[str, list[str]] = {}
+    resolved: set[str] = set()
+    reasons: dict[str, tuple[bool, str]] = {}
+    for payload in payloads:
+        for function, tests in payload["owners"].items():
+            for test, rules in tests.items():
+                owners.setdefault(function, {}).setdefault(test, set()).update(rules)
+        rules_by_test.update(payload["rules"])
+        for rule, seam in payload["seams"].items():
+            if seam.get("resolved"):
+                resolved.add(rule)
+            else:
+                # a final reason beats "not imported here"; then the smallest, so every
+                # isolation mode writes the same file
+                candidate = (not seam["final"], seam["reason"])
+                if rule not in reasons or candidate < reasons[rule]:
+                    reasons[rule] = candidate
+    unresolved = {
+        rule: reason for rule, (_, reason) in sorted(reasons.items()) if rule not in resolved
+    }
+    for rule in seams:
+        if rule not in resolved and rule not in unresolved:
+            unresolved[rule] = "it was not looked up during the stats run"
+    for function, tests in tests_by_function.items():
+        for test in tests:
+            plain = [r for r in rules_by_test.get(test, ()) if r not in seams or r in unresolved]
+            if plain:
+                owners.setdefault(function, {}).setdefault(test, set()).update(plain)
+    return {
+        "owners": {
+            function: {test: sorted(rules) for test, rules in sorted(tests.items()) if rules}
+            for function, tests in sorted(owners.items())
+            if any(tests.values())
+        },
+        "unresolved": dict(sorted(unresolved.items())),
+    }
+
+
+def _owning_first(tests: Sequence[str], owning: Any) -> list[str]:
+    """``tests`` with those in ``owning`` first, keeping the order inside each group."""
+    return [t for t in tests if t in owning] + [t for t in tests if t not in owning]
 
 
 def _forget_mutineer() -> None:

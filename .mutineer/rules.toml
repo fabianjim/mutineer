@@ -20,7 +20,7 @@ seam = "mutineer.verdict.decide"
 
 [[rule]]
 id = "TRIAGE-001"
-statement = "The agent payload lists only mutants that no test catches in functions a rule test covers"
+statement = "The agent payload lists only mutants that no test catches in functions a rule owns"
 seam = "mutineer.triage.triage"
 
 [[rule]]

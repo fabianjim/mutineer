@@ -41,19 +41,30 @@ for them:
 - **Tamper tier comes from the base markers.** A changed rule test is BLOCK, or WARN when
   every rule it guards changed in the rules file in the same diff; an implementation test
   is INFO. One finding per test.
-- **Coverage is per function** (mutmut maps tests to functions). A rule-covered function is
-  a changed function whose covering tests include a rule test.
-- **One mutation pass:** all mutants of changed functions against all tests, rule tests
-  first in every pytest session but the stats run. mutmut stops a mutant's session at the
-  first failure, so a session whose first failing test is a rule test exits 40, and each
-  rule-covered mutant's `"rule"` result is derived from that: 40 killed, 1 (another test
-  failed, every rule test passed) survived, anything else the same as its `"all"` result.
-  `recheck`'s rule pass runs rule tests only and selects them with
+- **Coverage is per function, ownership per seam:** mutmut maps tests to functions; in
+  mutmut's stats run Mutineer also records which rules own each changed function per
+  test. A rule owns a function in one of its tests when, as the function is entered, a
+  frame of the rule's seam is on the call stack, the function's own frame included: a
+  function or method seam's code, or, for a class seam, a method (inherited included)
+  running on an instance or subclass of it. Constructors (`__init__`, `__new__`,
+  `__post_init__`) pass ownership to nothing they call; one defined in the seam class
+  owns its own lines. A rule with no seam, or a seam that doesn't resolve to a function,
+  method, property or class at runtime, owns every function its tests cover. A
+  rule-covered function is a changed function some rule owns.
+- **One mutation pass:** all mutants of changed functions against all tests, owning rule
+  tests first in every pytest session but the stats run. mutmut stops a mutant's session at
+  the first failure, so a session whose first failing test owns the mutant's function exits
+  40, and each rule-covered mutant's `"rule"` result is derived from that: 40 killed, 1
+  (another test failed, every owning test passed) survived, anything else the same as its
+  `"all"` result. `recheck`'s rule pass orders and counts the same way; it runs rule tests
+  only and selects them with
   `-p mutineer --mutineer-rule-only`, never with `-m`: pytest keeps only the last `-m`, so
   adding one would drop the project's own.
 - **Triage:** survived in both results → `survivor_rule` for the agent (WARN); caught only by
-  an implementation test → `guarded_by_impl_only` for a human; not rule-covered →
+  an implementation test → `guarded_by_impl_only` for a human; not owned by any rule →
   `survivor_unowned` for a human; timeouts and other unclear results count in no score.
+  A finding's rules are the owning rules; a mutant's `"rule"` result is killed only when a
+  test that owns its function fails first (exit 40).
   A disputed `survivor_rule` is `mutant_disputed` for a human (WARN while open, INFO and in
   no score once confirmed; rejected, it is a `survivor_rule` again). A dispute is keyed by
   the mutmut function name plus the original and mutated text, never the mutant number.
@@ -64,7 +75,8 @@ for them:
 - **`--format agent`** follows `models.AgentReport`, checked in as
   `docs/schema/agent.schema.json` (`scripts/export_schema.py`).
 - **Growing the ledger.** Agents propose (`rules propose`) and never mark a test with an
-  id that isn't accepted: triage takes rule ids from the rule map, and
+  id that isn't accepted: triage takes rule ids from ownership (intersected with the rule
+  map), and
   `--mutineer-rule-only` keeps any marked test, so it would send `survivor_rule` work and
   raise `unknown_rule_id`. Proposals are keyed by rule id, answers (`rules dismiss`) by
   mutmut function name. Answered findings stay in the report, under "Already answered".

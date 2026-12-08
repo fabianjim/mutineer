@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import textwrap
@@ -13,12 +14,14 @@ import pytest
 from mutineer.engine import _launch
 from mutineer.engine.mutmut_engine import (
     MutmutEngine,
+    _read_owners,
     locate,
     output_tail,
     render_anchors,
     rule_first_results,
     status_for_exit_code,
 )
+from mutineer.errors import EngineError
 from mutineer.models import FunctionRef, MutantResult, MutantStatus
 
 
@@ -290,3 +293,43 @@ def test_rule_first_results_only_rule_covered_functions_get_a_rule_result() -> N
         ("shop.x_f__mutmut_1", "rule", K),
         ("shop.x_f__mutmut_2", "rule", S),
     ]
+
+
+def _write_owners(root: Path, owners: dict[str, dict[str, list[str]]]) -> None:
+    (root / "mutants").mkdir(exist_ok=True)
+    content = {"owners": owners, "unresolved": {}}
+    (root / "mutants" / _launch.OWNERS_FILE).write_text(json.dumps(content), encoding="utf-8")
+
+
+def test_read_owners_keeps_changed_functions_and_the_rule_maps_ids(tmp_path: Path) -> None:
+    _write_owners(
+        tmp_path,
+        {
+            "shop.x_f": {
+                "t.py::test_a": ["A-001", "B-001"],
+                "t.py::test_b": ["C-001"],  # C-001 isn't one of test_b's ids
+                "t.py::test_gone": ["A-001"],  # not in the rule map at all
+            },
+            "shop.x_g": {"t.py::test_b": ["C-001"]},  # left with nothing
+            "shop.x_other": {"t.py::test_a": ["A-001"]},  # not a changed function
+        },
+    )
+    rule_map = {"t.py::test_a": ["B-001", "A-001"], "t.py::test_b": ["B-001"]}
+    owners = _read_owners(tmp_path, [_fn(), _fn("shop.x_g"), _fn("shop.x_h")], rule_map)
+    assert owners == {"shop.x_f": {"t.py::test_a": ["A-001", "B-001"]}}
+
+
+def test_read_owners_with_nothing_owned_is_empty(tmp_path: Path) -> None:
+    _write_owners(tmp_path, {})
+    assert _read_owners(tmp_path, [_fn()], {"t.py::test_a": ["A-001"]}) == {}
+
+
+@pytest.mark.parametrize("text", [None, "{not json", '{"unresolved": {}}'])
+def test_read_owners_without_a_readable_file_is_an_engine_error(
+    tmp_path: Path, text: str | None
+) -> None:
+    if text is not None:
+        (tmp_path / "mutants").mkdir()
+        (tmp_path / "mutants" / _launch.OWNERS_FILE).write_text(text, encoding="utf-8")
+    with pytest.raises(EngineError, match="owners file"):
+        _read_owners(tmp_path, [_fn()], {})

@@ -88,6 +88,7 @@ class Build:
         unreached: Iterable[str] = (),
         baseline_failed: bool = False,
         baseline_output: str | None = None,
+        rule_owners: dict[str, dict[str, list[str]]] | None = None,
     ) -> EngineRun:
         return EngineRun(
             baseline_failed=baseline_failed,
@@ -97,6 +98,7 @@ class Build:
             unreached=list(unreached),
             results=[r for group in results for r in group],
             tests_by_function=tests or {},
+            rule_owners=rule_owners,
             duration_s=1.0,
         )
 
