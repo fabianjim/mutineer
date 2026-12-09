@@ -208,6 +208,17 @@ def test_collection_writes_no_bytecode_whatever_the_callers_environment(tmp_path
     assert list(root.rglob("__pycache__")) == []
 
 
+def test_cache_options_in_addopts_collect_with_the_cache_outside_the_project(tmp_path):
+    # --sw writes the cache even under --collect-only
+    files = {
+        "pytest.ini": "[pytest]\naddopts = --sw --ff\n",
+        "test_a.py": "import pytest\n\n@pytest.mark.rule('A-001')\ndef test_a():\n    pass\n",
+    }
+    root = _project(tmp_path, files)
+    assert collect(root).rule_map == {"test_a.py::test_a": ["A-001"]}
+    assert sorted(p.name for p in root.iterdir()) == sorted(files)
+
+
 def test_collection_runs_in_the_callers_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("MUTINEER_TEST_SETTING", "on")
     root = _project(
@@ -275,6 +286,54 @@ def test_a_corrupt_collected_list_is_a_rules_error(tmp_path, written, message):
                 def pytest_sessionfinish(session):
                     path = session.config.getoption("--mutineer-collected")
                     Path(path).write_text({written!r})
+            """,
+            "test_a.py": "def test_a():\n    pass\n",
+        },
+    )
+    with pytest.raises(RulesError, match=message):
+        collect(root)
+
+
+def test_collected_list_that_is_not_utf8_is_a_rules_error(tmp_path):
+    root = _project(
+        tmp_path,
+        {
+            "conftest.py": """
+                from pathlib import Path
+
+
+                def pytest_sessionfinish(session):
+                    path = session.config.getoption("--mutineer-collected")
+                    Path(path).write_bytes(b'["bad \\xff byte"]')
+            """,
+            "test_a.py": "def test_a():\n    pass\n",
+        },
+    )
+    with pytest.raises(RulesError, match=r"^the collected test list from pytest is not valid JSON"):
+        collect(root)
+
+
+@pytest.mark.parametrize(
+    ("written", "message"),
+    [
+        (b"not json", r"^the rule map from pytest is not valid JSON \(.+\)$"),
+        (b'["bad \xff byte"]', r"^the rule map from pytest is not valid JSON \(.+\)$"),
+        (b"[]", r"^the rule map from pytest has an unexpected shape$"),
+        (b'{"test_a.py::test_a": "A-001"}', r"^the rule map from pytest has an unexpected shape$"),
+        (b'{"test_a.py::test_a": [1]}', r"^the rule map from pytest has an unexpected shape$"),
+    ],
+)
+def test_a_corrupt_rule_map_is_a_rules_error(tmp_path, written, message):
+    root = _project(
+        tmp_path,
+        {
+            "conftest.py": f"""
+                from pathlib import Path
+
+
+                def pytest_sessionfinish(session):
+                    path = session.config.getoption("--mutineer-rulemap")
+                    Path(path).write_bytes({written!r})
             """,
             "test_a.py": "def test_a():\n    pass\n",
         },

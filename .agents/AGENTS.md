@@ -156,8 +156,15 @@ for them:
 - Mutineer must never write outside `mutants/` and `.mutineer/` in a user's project,
   except in the explicit human commands `init` (`.gitignore`; with `--agent`, `.claude/`,
   `.agents/skills/`, `.codex/`) and `rules accept` (the rules file, rule markers in tests).
-- Every pytest run Mutineer starts passes `--ignore=mutants -p no:cacheprovider` and sets
-  `PYTHONDONTWRITEBYTECODE=1`. Subprocesses use `sys.executable`.
+- Every pytest session Mutineer starts (rule-map collection, the baseline and mutmut's
+  sessions in the launcher) gets what `pytest_sessions.py` sets, which says why:
+  `PYTHONDONTWRITEBYTECODE=1`, `NO_COLOR=1`, no `PYTHONSAFEPATH`, stdin `/dev/null`,
+  output decoded with `errors="replace"`, and pytest's cache in a new empty dir outside
+  the project for each session (never `-p no:cacheprovider`: a project's `--lf`, `--ff`,
+  `--nf` or `--sw` needs the plugin; sessions that run rule tests first turn `--nf` off,
+  because on an empty cache it would reorder every test). Sessions in the project root
+  also pass `--rootdir=. --ignore=mutants`. `tests/e2e/verdict/test_pytest_sessions_e2e.py`
+  checks every session. Subprocesses use `sys.executable`.
 - Experiments go in a temporary directory or a fixture copy, never in this repo's tracked
   files.
 - Comments: `#` comments are lowercase with no trailing period. Docstrings can be normal

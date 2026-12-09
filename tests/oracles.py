@@ -44,6 +44,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -192,23 +193,26 @@ def commands_in(text: str) -> list[str]:
 def plain_pytest(root: Path, python: str = sys.executable) -> subprocess.CompletedProcess[str]:
     """pytest in ``root`` as mutmut runs it: the project's config plus mutmut's pytest args."""
     selection, extra = _mutmut_pytest_args(root)
-    return subprocess.run(
-        [
-            python,
-            "-m",
-            "pytest",
-            *selection,
-            *extra,
-            "--ignore=mutants",
-            "-p",
-            "no:cacheprovider",
-        ],
-        cwd=root,
-        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-    )
+    # the cache plugin stays on, for a project's --lf or --ff, with its cache outside the repo
+    with tempfile.TemporaryDirectory(prefix="oracle-pytest-cache-") as cache:
+        return subprocess.run(
+            [
+                python,
+                "-m",
+                "pytest",
+                *selection,
+                *extra,
+                "--ignore=mutants",
+                "-o",
+                f"cache_dir={cache}",
+            ],
+            cwd=root,
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+        )
 
 
 def _mutmut_pytest_args(root: Path) -> tuple[list[str], list[str]]:

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import configparser
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -23,6 +22,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from mutineer import pytest_sessions
 from mutineer.errors import CollectionError, ConfigError, RulesError
 from mutineer.models import Audience, Finding, Location, Rule, RuleMap, RulesFile, Severity
 
@@ -236,13 +236,13 @@ def collect(root: Path) -> Collected:
     Uses the same pytest arguments as mutmut's own collection (``--rootdir=.``, the
     project's ``[tool.mutmut]`` ``pytest_add_cli_args_test_selection`` and
     ``pytest_add_cli_args``), so node ids match mutmut's ``tests_by_mangled_function_name``.
-    Adds ``--ignore=mutants -p no:cacheprovider`` and ``PYTHONDONTWRITEBYTECODE=1``.
+    Starts pytest as every session is started (``pytest_sessions``); ``--collect-only``,
+    ``-p mutineer`` and its output files are what only collection adds.
     Raises ``CollectionError`` (a ``RulesError``) when the project's tests can't be
     collected, and ``RulesError`` for other failures. Test selection comes from mutmut's
     settings, not Mutineer's ``test_paths``.
     """
     selection, extra = _mutmut_pytest_args(root)
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     with tempfile.TemporaryDirectory(prefix="mutineer-rulemap-") as tmp:
         out_path = Path(tmp) / "rulemap.json"
         ids_path = Path(tmp) / "collected.json"
@@ -252,10 +252,8 @@ def collect(root: Path) -> Collected:
             "pytest",
             "--collect-only",
             "-q",
-            "--rootdir=.",
-            "--ignore=mutants",
-            "-p",
-            "no:cacheprovider",
+            *pytest_sessions.ROOT_ARGS,
+            *pytest_sessions.cache_args(Path(tmp) / "cache"),
             # the entry-point name: loads the plugin even with PYTEST_DISABLE_PLUGIN_AUTOLOAD
             # and is a no-op when it is already autoloaded
             "-p",
@@ -265,9 +263,7 @@ def collect(root: Path) -> Collected:
             *selection,
             *extra,
         ]
-        proc = subprocess.run(
-            cmd, cwd=root, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
-        )
+        proc = pytest_sessions.run(cmd, root)
         # 5: nothing collected (or everything deselected); the map is still written
         if proc.returncode not in (0, 5):
             if _suite_is_broken(proc):
@@ -280,8 +276,9 @@ def collect(root: Path) -> Collected:
                 "the plugin with -p no:mutineer"
             )
         return Collected(
-            rule_map=_parse_rule_map(out_path.read_text(encoding="utf-8")),
-            node_ids=_parse_node_ids(ids_path.read_text(encoding="utf-8")),
+            # bytes: json decodes them as UTF-8 itself, whatever the locale
+            rule_map=_parse_rule_map(out_path.read_bytes()),
+            node_ids=_parse_node_ids(ids_path.read_bytes()),
         )
 
 
@@ -378,10 +375,10 @@ def _collection_failure(proc: subprocess.CompletedProcess[str]) -> str:
     )
 
 
-def _parse_rule_map(text: str) -> RuleMap:
+def _parse_rule_map(raw: bytes) -> RuleMap:
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
+        data = json.loads(raw)
+    except ValueError as exc:  # JSONDecodeError, or UnicodeDecodeError for bytes not UTF-8
         raise RulesError(f"the rule map from pytest is not valid JSON ({exc})") from exc
     if not isinstance(data, dict) or not all(
         isinstance(ids, list) and all(isinstance(i, str) for i in ids) for ids in data.values()
@@ -390,10 +387,10 @@ def _parse_rule_map(text: str) -> RuleMap:
     return {str(node): sorted(set(ids)) for node, ids in data.items()}
 
 
-def _parse_node_ids(text: str) -> list[str]:
+def _parse_node_ids(raw: bytes) -> list[str]:
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
+        data = json.loads(raw)
+    except ValueError as exc:  # JSONDecodeError, or UnicodeDecodeError for bytes not UTF-8
         raise RulesError(f"the collected test list from pytest is not valid JSON ({exc})") from exc
     if not isinstance(data, list) or not all(isinstance(i, str) for i in data):
         raise RulesError("the collected test list from pytest has an unexpected shape")

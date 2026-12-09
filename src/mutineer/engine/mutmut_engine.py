@@ -31,11 +31,11 @@ Invariants:
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -46,6 +46,7 @@ from typing import Any, Literal
 import libcst as cst
 from libcst.metadata import MetadataWrapper, PositionProvider
 
+from mutineer import pytest_sessions
 from mutineer.config import load_config
 from mutineer.engine import _launch
 from mutineer.engine.functions import (
@@ -341,15 +342,11 @@ class MutmutEngine:
     def _launch(
         self, root: Path, overrides: dict[str, Any], args: list[str]
     ) -> subprocess.CompletedProcess[str]:
-        env = dict(os.environ)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["NO_COLOR"] = "1"
-        env.pop("PYTHONSAFEPATH", None)
+        """Run the launcher in ``root``, started as every pytest session is
+        (``pytest_sessions.run``); the launcher adds the rest to each of mutmut's sessions."""
         cmd = [self.python, "-m", "mutineer.engine._launch", json.dumps(overrides), *args]
         try:
-            return subprocess.run(
-                cmd, cwd=root, env=env, capture_output=True, text=True, errors="replace"
-            )
+            return pytest_sessions.run(cmd, root)
         except OSError as exc:
             raise EngineError(f"could not start {self.python}: {exc}") from exc
 
@@ -419,25 +416,25 @@ class MutmutEngine:
         )
 
     def _pytest_baseline(self, root: Path, cfg: MutmutConfig) -> tuple[bool, str]:
-        """Run the project's tests once without mutmut."""
-        env = dict(os.environ)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        cmd = [
-            self.python,
-            "-m",
-            "pytest",
-            "--ignore=mutants",
-            "-p",
-            "no:cacheprovider",
-            *cfg.pytest_add_cli_args,
-            *cfg.pytest_add_cli_args_test_selection,
-        ]
-        try:
-            proc = subprocess.run(
-                cmd, cwd=root, env=env, capture_output=True, text=True, errors="replace"
-            )
-        except OSError as exc:
-            raise EngineError(f"could not run pytest: {exc}") from exc
+        """Run the project's tests once without mutmut.
+
+        Started as every pytest session is (``pytest_sessions``), with mutmut's
+        ``pytest_add_cli_args`` and test selection; nothing of its own.
+        """
+        with tempfile.TemporaryDirectory(prefix="mutineer-baseline-") as tmp:
+            cmd = [
+                self.python,
+                "-m",
+                "pytest",
+                *pytest_sessions.ROOT_ARGS,
+                *pytest_sessions.cache_args(Path(tmp) / "cache"),
+                *cfg.pytest_add_cli_args,
+                *cfg.pytest_add_cli_args_test_selection,
+            ]
+            try:
+                proc = pytest_sessions.run(cmd, root)
+            except OSError as exc:
+                raise EngineError(f"could not run pytest: {exc}") from exc
         # 5: no tests collected; an empty suite isn't a broken one
         failed = proc.returncode not in (0, 5)
         return failed, output_tail((proc.stdout or "") + (proc.stderr or ""))

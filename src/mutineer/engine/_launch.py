@@ -100,7 +100,10 @@ launcher makes one ``mutineer-pytest-*`` dir in the system temp dir (never under
 plugin whose ``tryfirst`` ``pytest_configure`` sets an unset ``--basetemp`` to a new dir
 under it, in the process that calls ``pytest.main``. A ``--basetemp`` the project sets (in
 ``pytest_add_cli_args``, ``addopts`` or ``PYTEST_ADDOPTS``) is kept, shared or not. The
-launcher removes its dir when ``run`` ends, also on failure, only in its own process.
+same wrapper gives each session a new, empty pytest cache dir under it
+(``pytest_sessions.cache_args``, which says why), so mutmut's sessions keep the cache plugin
+without one session's cache changing what a later one runs. The launcher removes its dir
+when ``run`` ends, also on failure, only in its own process.
 
 The two ``mutineer-*`` commands print one ``MARKER`` line holding JSON:
 
@@ -160,6 +163,9 @@ from collections.abc import Callable, Sequence
 from importlib import metadata
 from pathlib import Path
 from typing import Any
+
+# bound here: _forget_mutineer drops mutineer's modules before mutmut is imported
+from mutineer.pytest_sessions import cache_args
 
 SUPPORTED = ((3, 8), (3, 9))
 """mutmut versions this launcher knows: ``>=3.8,<3.9``."""
@@ -324,7 +330,7 @@ def main(argv: list[str]) -> None:
     temp_root = tempfile.mkdtemp(prefix="mutineer-pytest-")
     owner = os.getpid()
     try:
-        _own_basetemp(temp_root, rule_first=rule_first)
+        _own_temp_dirs(temp_root, rule_first=rule_first)
         try:
             cli()
         except SystemExit as exc:
@@ -367,7 +373,7 @@ def _record_ownership(seams: dict[str, str]) -> None:
 
     The trampoline looks the name up in its module's globals on every call, so replacing
     the global reaches every mutated function. The current test comes from
-    ``_ownership_plugin``, which ``_own_basetemp`` adds to stats sessions.
+    ``_ownership_plugin``, which ``_own_temp_dirs`` adds to stats sessions.
     """
     global _OWNERSHIP
     from mutmut.mutation import trampoline
@@ -457,15 +463,16 @@ def _scope_baseline_runs() -> None:
     isolation.ForkRunner.run_forced_fail = fork_forced_fail  # type: ignore[method-assign]
 
 
-def _own_basetemp(root: str, *, rule_first: bool = False) -> None:
-    """Give every pytest session mutmut starts its own basetemp, made under ``root``.
+def _own_temp_dirs(root: str, *, rule_first: bool = False) -> None:
+    """Give every pytest session mutmut starts its own basetemp and cache dir, made under ``root``.
 
     mutmut starts every session through ``PytestRunner.execute_pytest``; the replacement
     adds a plugin to ``pytest.main``'s ``plugins`` (keeping the caller's) whose
     ``pytest_configure``, marked ``tryfirst`` so it runs before pytest's ``tmpdir`` plugin
     reads the option, fills an unset ``--basetemp`` with a new dir. It runs in the process
     that calls ``pytest.main``, so each forked child gets its own dir. A ``--basetemp`` the
-    project sets is left alone.
+    project sets is left alone. The cache dir is ``pytest_sessions.cache_args``, put before
+    mutmut's params, so a ``cache_dir`` in the project's ``pytest_add_cli_args`` still wins.
 
     With ``rule_first``, every session but the stats run (``MUTANT_UNDER_TEST`` is
     ``"stats"`` there, also while its tests are listed) also gets ``_rule_first_plugin``,
@@ -492,7 +499,8 @@ def _own_basetemp(root: str, *, rule_first: bool = False) -> None:
         if stats and _OWNERSHIP is not None:
             plugins.append(_ownership_plugin(_OWNERSHIP))
         kwargs["plugins"] = plugins
-        return int(original(self, params, **kwargs))
+        cache = cache_args(tempfile.mkdtemp(dir=root))
+        return int(original(self, [*cache, *params], **kwargs))
 
     PytestRunner.execute_pytest = execute_pytest  # type: ignore[method-assign]
 
@@ -518,6 +526,13 @@ def _rule_first_plugin(
     ``-x`` session; an xfail is reported as skipped) belongs to a rule test, it sets the
     status to ``EXIT_RULE_KILLED``. Call it only where pytest may be imported.
 
+    It also turns off the project's ``--nf``: pytest applies it in a hook wrapper, after every
+    plain reordering hook, and with the new, empty cache every session gets
+    (``pytest_sessions.cache_args``) every test is new, so it would sort all tests by file
+    mtime and undo the rule-first order. ``pytest_cmdline_main`` runs before the cache
+    plugin's ``pytest_configure`` reads the option. The other cache options do nothing on an
+    empty cache.
+
     With ``owners`` (the merged ownership), the tests moved first, and the only ones whose
     first failure exits ``EXIT_RULE_KILLED``, are those that own the function under test:
     the mutant's, from ``MUTANT_UNDER_TEST``, else ``function`` (the unmutated check's). A
@@ -539,6 +554,10 @@ def _rule_first_plugin(
         def __init__(self) -> None:
             self.rule_ids: set[str] = set()
             self.first_failed: str | None = None
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_cmdline_main(self, config: Any) -> None:
+            config.option.newfirst = False
 
         @pytest.hookimpl(trylast=True)
         def pytest_collection_modifyitems(self, items: list[Any]) -> None:

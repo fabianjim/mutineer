@@ -469,3 +469,135 @@ reason = "every tamper finding is built with a Location (Detection.location is n
 status = "confirmed"
 file = "src/mutineer/checks/tamper.py"
 line = 144
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "with tempfile.TemporaryDirectory(prefix=\"mutineer-rulemap-\") as tmp:"
+mutated = "with tempfile.TemporaryDirectory(prefix=None) as tmp:"
+rules = ["REUSE-001"]
+reason = "the prefix only names a private temp dir that collect deletes before it returns; nothing reads the name"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 246
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "with tempfile.TemporaryDirectory(prefix=\"mutineer-rulemap-\") as tmp:"
+mutated = "with tempfile.TemporaryDirectory(prefix=\"XXmutineer-rulemap-XX\") as tmp:"
+rules = ["REUSE-001"]
+reason = "the prefix only names a private temp dir that collect deletes before it returns; nothing reads the name"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 246
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "with tempfile.TemporaryDirectory(prefix=\"mutineer-rulemap-\") as tmp:"
+mutated = "with tempfile.TemporaryDirectory(prefix=\"MUTINEER-RULEMAP-\") as tmp:"
+rules = ["REUSE-001"]
+reason = "the prefix only names a private temp dir that collect deletes before it returns; nothing reads the name"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 246
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "out_path = Path(tmp) / \"rulemap.json\""
+mutated = "out_path = Path(tmp) / \"XXrulemap.jsonXX\""
+rules = ["REUSE-001"]
+reason = "the same variable names the file in the pytest argument and in the read, so both sides change together; the file is private and deleted"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 247
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "out_path = Path(tmp) / \"rulemap.json\""
+mutated = "out_path = Path(tmp) / \"RULEMAP.JSON\""
+rules = ["REUSE-001"]
+reason = "the same variable names the file in the pytest argument and in the read, so both sides change together; the file is private and deleted"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 247
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "ids_path = Path(tmp) / \"collected.json\""
+mutated = "ids_path = Path(tmp) / \"XXcollected.jsonXX\""
+rules = ["REUSE-001"]
+reason = "the same variable names the file in the pytest argument and in the read, so both sides change together; the file is private and deleted"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 248
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "ids_path = Path(tmp) / \"collected.json\""
+mutated = "ids_path = Path(tmp) / \"COLLECTED.JSON\""
+rules = ["REUSE-001"]
+reason = "the same variable names the file in the pytest argument and in the read, so both sides change together; the file is private and deleted"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 248
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "*pytest_sessions.cache_args(Path(tmp) / \"cache\"),"
+mutated = "*pytest_sessions.cache_args(Path(tmp) / \"XXcacheXX\"),"
+rules = ["REUSE-001"]
+reason = "any new dir inside the private temp dir is an empty cache outside the project; nothing reads its name"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 256
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "*pytest_sessions.cache_args(Path(tmp) / \"cache\"),"
+mutated = "*pytest_sessions.cache_args(Path(tmp) / \"CACHE\"),"
+rules = ["REUSE-001"]
+reason = "any new dir inside the private temp dir is an empty cache outside the project; nothing reads its name"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 256
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "rule_map=_parse_rule_map(out_path.read_text(encoding=\"utf-8\")),"
+mutated = "rule_map=_parse_rule_map(out_path.read_text(encoding=\"UTF-8\")),"
+rules = ["REUSE-001"]
+reason = "UTF-8 and utf-8 name the same codec"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 279
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "node_ids=_parse_node_ids(ids_path.read_text(encoding=\"utf-8\")),"
+mutated = "node_ids=_parse_node_ids(ids_path.read_text(encoding=\"UTF-8\")),"
+rules = ["REUSE-001"]
+reason = "UTF-8 and utf-8 name the same codec"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 280
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "rule_map=_parse_rule_map(out_path.read_text(encoding=\"utf-8\")),"
+mutated = "rule_map=_parse_rule_map(out_path.read_text(encoding=None)),"
+rules = ["REUSE-001"]
+reason = "the plugin writes these files as UTF-8 and every locale Mutineer runs under here decodes them as UTF-8; it differs only on a non-UTF-8 locale with non-ASCII test ids, which a test can't set in-process"
+status = "rejected"
+response = "read the JSON as bytes so the locale can't matter"
+file = "src/mutineer/rules.py"
+line = 279
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "node_ids=_parse_node_ids(ids_path.read_text(encoding=\"utf-8\")),"
+mutated = "node_ids=_parse_node_ids(ids_path.read_text(encoding=None)),"
+rules = ["REUSE-001"]
+reason = "the plugin writes these files as UTF-8 and every locale Mutineer runs under here decodes them as UTF-8; it differs only on a non-UTF-8 locale with non-ASCII test ids, which a test can't set in-process"
+status = "rejected"
+response = "read the JSON as bytes so the locale can't matter"
+file = "src/mutineer/rules.py"
+line = 280

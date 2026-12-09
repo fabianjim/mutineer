@@ -5,6 +5,8 @@ mutmut runs every mutant's tests with ``-x``, so these sessions do too.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from mutineer.engine import _launch
@@ -88,6 +90,21 @@ def test_the_projects_own_reordering_comes_first(pytester: pytest.Pytester) -> N
         "test_impl_b[1]",
         "test_impl_a",
     ]
+
+
+def test_new_first_does_not_undo_the_rule_first_order(
+    pytester: pytest.Pytester, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    # --nf sorts new test files newest first after every plain reordering hook, and with
+    # an empty cache, as each of mutmut's sessions has, every file is new
+    pytester.makepyfile(test_rules=MODULE_MARKED, test_impl="def test_impl():\n    pass\n")
+    os.utime(pytester.path / "test_rules.py", (1_000_000, 1_000_000))
+    cache = tmp_path_factory.mktemp("cache")
+    rec = pytester.inline_run(
+        "-x", "--nf", "-o", f"cache_dir={cache}", plugins=[_launch._rule_first_plugin()]
+    )
+    assert rec.ret == 0
+    assert _started(rec) == ["test_module_marked", "test_impl"]
 
 
 FAILING = """\
