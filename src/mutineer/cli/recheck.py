@@ -62,7 +62,7 @@ def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: 
     cap = max_rounds or config.max_rounds
     if names and last.rounds >= cap:
         raise NeedsHumanError(
-            f"recheck ran {last.rounds} rounds (cap {cap}) and survivors remain; "
+            f"survivors remain after {last.rounds} rounds (cap {cap}); "
             "a human should review the findings"
         )
     rounds = last.rounds + 1 if names else last.rounds
@@ -95,10 +95,13 @@ def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: 
         duration_s=time.monotonic() - started,
     )
     update: dict[str, object] = {"rounds": rounds, "verdict": verdict, "fingerprint": None}
+    if names:
+        update["last_pass"] = "recheck"
     if not suite_failed:
         update |= {
             "survivor_names": result.survivor_names,
             "engine_run": merged,
+            "survivor_keys": state.survivor_keys(result.findings),
         }
     state.save(root, last.model_copy(update=update))
     emit(verdict, format, output)

@@ -131,6 +131,15 @@ for them:
   docstring; a missed input gives a wrong verdict, which is worse than a slow run. A
   fingerprint is stored only when it didn't change during the run, and `recheck` clears
   it, because its merged verdict can differ from a fresh run's.
+- **Round cap:** `rounds` in `last-run.json` counts the rounds spent on the same
+  survivors, and `recheck` (exit 3) and `hook stop` (its "a human should review" message)
+  stop at `max_rounds`, so no mix of `run`, `recheck` and `hook stop` resets it. A
+  `recheck` that reruns survivors adds a round. A full `run` keeps the count when one of
+  its survivors (or open disputes) is a stored one, keyed like disputes with each line
+  compared by its syntax tree, so formatting and comments don't make it new; it adds a
+  round only when the stored pass was a `run` too, because `hook stop` runs `run` after
+  every `recheck`. Only new survivors start a new count. A `run` that measures no
+  survivors (`--no-mutation`, a failing baseline) carries the count and keys over.
 - **Verdict:** `block` if any finding is BLOCK, else `warn` if any is WARN, else `pass`;
   INFO never changes it. A failing baseline, including a suite pytest can't collect, is
   BLOCK. Exit codes: 0 pass or warn, 1 warn with `--strict`, 2 block, 3 `recheck` round

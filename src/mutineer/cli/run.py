@@ -81,8 +81,8 @@ def _judge(root: Path, base: str | None, *, no_mutation: bool, no_reuse: bool) -
     config = load_config(root)
     base_ref = gitdiff.resolve_base_ref(root, base or config.base)
     before = current_fingerprint(root, config, base_ref, no_mutation=no_mutation)
-    last = None if no_reuse else _last_state(root)
-    if last is not None and last.fingerprint == before:
+    last = _last_state(root)
+    if not no_reuse and last is not None and last.fingerprint == before:
         verdict = last.verdict.model_copy(
             update={"duration_s": round(time.monotonic() - started, 3)}
         )
@@ -113,16 +113,25 @@ def _judge(root: Path, base: str | None, *, no_mutation: bool, no_reuse: bool) -
         diff_score=result.diff_score,
         duration_s=time.monotonic() - started,
     )
+    keys = (
+        state.survivor_keys(result.findings)
+        if engine_run is not None and not engine_run.baseline_failed
+        else None
+    )
+    rounds, survivor_keys, last_pass = state.count_run(last, keys)
     after = current_fingerprint(root, config, base_ref, no_mutation=no_mutation)
     state.save(
         root,
         state.State(
             base_ref=base_ref,
             base=checked.diff.base,
+            rounds=rounds,
             survivor_names=result.survivor_names,
             engine_run=engine_run,
             verdict=verdict,
             fingerprint=before if after == before else None,
+            survivor_keys=survivor_keys,
+            last_pass=last_pass,
         ),
     )
     return verdict

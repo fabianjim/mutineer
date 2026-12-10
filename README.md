@@ -220,8 +220,14 @@ reject; a rejected one goes back to the agent.
 3. It runs `next_command` from the report, `mutineer recheck --format agent`, which reruns
    only the undisputed survivors with the rule tests and checks for tampering again.
 4. The agent is done when no undisputed `survivor_rule` is left; `next_command` is then
-   null, as it is when a human must act. After `max_rounds` rechecks with survivors left,
-   `recheck` exits 3: a human takes over.
+   null, as it is when a human must act. After `max_rounds` rounds with survivors left,
+   `recheck` exits 3 and the Stop hook lets the agent stop: a human takes over.
+
+Each `recheck` that reruns survivors is a round. A full `run` doesn't reset the count while
+it faces the same survivors (same function and the same lines, ignoring formatting and
+comments), and a `run` after another `run` counts a round too, so no mix of `run`,
+`recheck` and the Stop hook gets past the cap. The count starts again only when the code
+under test changed so that only new mutants survive.
 
 `recheck` exits 4 if there's no previous run, or if the merge-base moved since then; run
 `mutineer run` again in that case.

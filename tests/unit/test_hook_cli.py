@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+import mutineer.cli.recheck as recheck_cmd
 import mutineer.cli.run as run_cmd
 from mutineer import state
 from mutineer.cli import main
@@ -138,6 +139,24 @@ class Engine:
             unmeasured=[],
             results=results,
             tests_by_function={FN: self.tests},
+            duration_s=0.1,
+        )
+
+    def rerun(
+        self, names: list[str], rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        """The rule-pass results of ``names``, as the first run gave them."""
+        results = [
+            _result(n, "rule", pair[1])
+            for n, pair in enumerate(self.statuses, 1)
+            if f"{FN}__mutmut_{n}" in names
+        ]
+        return EngineRun(
+            baseline_failed=False,
+            functions=[],
+            unmeasured=[],
+            results=results,
+            tests_by_function={},
             duration_s=0.1,
         )
 
@@ -389,3 +408,42 @@ def test_nothing_but_the_answer_reaches_stdout(
     out, err = capfd.readouterr()
     assert json.loads(out)["systemMessage"].startswith("Mutineer: pass")
     assert "noise from python" in err and "noise from a child" in err
+
+
+STEPS = [
+    pytest.param(["run", "recheck", "hook"], id="run-recheck-hook"),
+    pytest.param(["hook", "recheck", "run"], id="hook-recheck-run"),
+    pytest.param(["run", "hook", "recheck"], id="run-hook-recheck"),
+    pytest.param(["edit", "hook"], id="edit-hook"),
+    pytest.param(["edit", "run", "edit", "hook"], id="edit-run-edit-hook"),
+]
+
+
+@pytest.mark.parametrize("steps", STEPS)
+def test_survivors_no_test_kills_reach_a_human_whatever_the_agent_runs(
+    project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, steps: list[str]
+) -> None:
+    use_engine(monkeypatch, survivor_engine)
+    monkeypatch.setattr(recheck_cmd, "make_engine", survivor_engine)
+    rechecks = 0
+    for i in range(10 * len(steps)):
+        step = steps[i % len(steps)]
+        if step == "recheck":
+            rechecks += 1
+            capsys.readouterr()
+            if main(["recheck", "--format", "agent"]) == 3:
+                assert "a human should review" in capsys.readouterr().err
+                break
+        elif step == "run":
+            assert main(["run", "--format", "agent"]) == 0
+        elif step == "edit":
+            project.write(f"tests/test_extra_{i}.py", "def test_extra():\n    pass\n")
+        else:
+            answer = hook(monkeypatch, capsys, "claude", payload("claude", project.path))
+            if "a human should review" in answer.get("systemMessage", ""):
+                assert "decision" not in answer
+                break
+    else:
+        pytest.fail("the survivors never reached a human")
+    assert rechecks <= 4
+    assert i < 5 * len(steps)

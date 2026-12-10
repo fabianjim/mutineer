@@ -96,8 +96,8 @@ def _judge_stop(root: Path) -> Answer:
             return Answer()
         if last.rounds >= config.max_rounds and _undisputed_survivors(root, last):
             return Answer(
-                message=f"Mutineer: recheck ran {last.rounds} rounds (cap {config.max_rounds}) "
-                "and survivors remain; a human should review the findings."
+                message=f"Mutineer: survivors remain after {last.rounds} rounds "
+                f"(cap {config.max_rounds}); a human should review the findings."
             )
     verdict = judge(root, None, no_mutation=False, no_reuse=False)
     report = agent.report(verdict)

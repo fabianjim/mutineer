@@ -786,3 +786,241 @@ def test_a_run_against_another_base_is_reused_against_it(
     assert capsys.readouterr().out == "fresh\n"
     assert main(["run", "--base", "other", "--format", "json"]) == 0
     assert engine.runs == 1
+
+
+class TextEngine(FakeEngine):
+    """``FakeEngine`` whose survivors show ``original`` changed to ``mutated`` + their number.
+
+    ``overrides`` replaces the mutated text of a mutant by number, and ``statuses`` its
+    (all pass, rule pass) statuses.
+    """
+
+    def __init__(self, original: str = "return x * 2", mutated: str = "return x * {}") -> None:
+        super().__init__()
+        self.original = original
+        self.mutated = mutated
+        self.overrides: dict[int, str] = {}
+        self.statuses: dict[int, tuple[str, str]] = {}
+
+    def _text(self, run: EngineRun) -> EngineRun:
+        return run.model_copy(update={"results": [self._shown(r) for r in run.results]})
+
+    def _shown(self, r: MutantResult) -> MutantResult:
+        n = int(r.name.rsplit("_", 1)[1])
+        status = MutantStatus(self.statuses[n][r.run == "rule"]) if n in self.statuses else r.status
+        if status == MutantStatus.KILLED:
+            return r.model_copy(
+                update={"status": status, "line": None, "original": None, "mutated": None}
+            )
+        mutated = self.overrides.get(n, self.mutated.format(n + 2))
+        return r.model_copy(
+            update={"status": status, "line": 2, "original": self.original, "mutated": mutated}
+        )
+
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        return self._text(super().run(diff, rule_map, root, seams=seams))
+
+    def rerun(
+        self, names: list[str], rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        return self._text(super().rerun(names, rule_map, root, seams=seams))
+
+
+@pytest.fixture
+def text_engine(monkeypatch: pytest.MonkeyPatch) -> TextEngine:
+    fake = TextEngine()
+    monkeypatch.setattr(run_cmd, "make_engine", lambda: fake)
+    monkeypatch.setattr(recheck_cmd, "make_engine", lambda: fake)
+    return fake
+
+
+def _rounds(project: Any) -> int:
+    saved = state.load(project.path)
+    assert saved is not None
+    return saved.rounds
+
+
+def _two_rechecks(project: Any) -> None:
+    assert main(["run", "--format", "json"]) == 0
+    assert [main(["recheck", "--format", "json"]) for _ in range(2)] == [0, 0]
+    assert _rounds(project) == 2
+
+
+def test_a_run_facing_the_same_survivors_keeps_the_round_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    _two_rechecks(project)
+    assert main(["run", "--no-reuse", "--format", "json"]) == 0
+    assert text_engine.runs == 2
+    assert _rounds(project) == 2
+    assert main(["recheck"]) == 0
+    assert main(["recheck"]) == 3
+
+
+def test_a_second_run_facing_the_same_survivors_counts_a_round(
+    project: Any, text_engine: TextEngine
+) -> None:
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 0
+    project.write("tests/test_extra.py", "def test_extra():\n    pass\n")
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 1
+    assert main(["run", "--format", "json"]) == 0
+    assert (text_engine.runs, _rounds(project)) == (2, 1)
+
+
+def test_a_run_where_one_survivor_is_left_keeps_the_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    _two_rechecks(project)
+    project.write("tests/test_extra.py", "def test_extra():\n    pass\n")
+    text_engine.overrides = {2: "return x * 40"}
+    assert main(["run", "--format", "json"]) == 0
+    assert text_engine.runs == 2
+    assert _rounds(project) == 2
+
+
+def test_changed_code_with_different_survivors_starts_a_new_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    _two_rechecks(project)
+    project.write("src/pkg/mod.py", "def double(x):\n    return x + x\n")
+    text_engine.original = "return x + x"
+    text_engine.mutated = "return x - x * {}"
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 0
+
+
+FORMATTING = [
+    pytest.param(("return x * 2", "return x * {}"), ("return  x*2", "return  x*{}"), id="spaces"),
+    pytest.param(
+        ("return x * 2", "return x * {}"), ("return (x * 2)", "return (x * {})"), id="parens"
+    ),
+    pytest.param(
+        ("return x * 2", "return x * {}"),
+        ("return x * 2  # twice", "return x * {}  # twice"),
+        id="comment",
+    ),
+    pytest.param(
+        ("if x * 2:", "if x * {}:"), ("if (x*2):  # twice", "if (x*{}):  # twice"), id="header"
+    ),
+    pytest.param(
+        ("elif x * 2:", "elif x * {}:"),
+        ("elif x*2 :  # twice", "elif x*{} :  # twice"),
+        id="tokens",
+    ),
+]
+
+
+@pytest.mark.parametrize(("before", "after"), FORMATTING)
+def test_a_formatting_change_keeps_the_count(
+    project: Any, text_engine: TextEngine, before: tuple[str, str], after: tuple[str, str]
+) -> None:
+    text_engine.original, text_engine.mutated = before
+    _two_rechecks(project)
+    project.write("src/pkg/mod.py", "def double(x):\n\n    return x  *  2\n")
+    text_engine.original, text_engine.mutated = after
+    assert main(["run", "--format", "json"]) == 0
+    assert text_engine.runs == 2
+    assert _rounds(project) == 2
+
+
+def test_runs_without_mutation_keep_the_count(project: Any, text_engine: TextEngine) -> None:
+    _two_rechecks(project)
+    assert main(["run", "--no-mutation", "--format", "json"]) == 0
+    assert _rounds(project) == 2
+    assert main(["run", "--format", "json"]) == 0
+    assert (text_engine.runs, _rounds(project)) == (2, 2)
+
+
+def test_a_broken_suite_keeps_the_count(project: Any, text_engine: TextEngine) -> None:
+    _two_rechecks(project)
+    project.write("tests/test_broken.py", BROKEN_TEST)
+    assert main(["run", "--format", "json"]) == 2
+    (project.path / "tests/test_broken.py").unlink()
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 2
+
+
+def test_disputing_every_survivor_keeps_the_count(project: Any, text_engine: TextEngine) -> None:
+    _two_rechecks(project)
+    _write_disputes(project, _dispute(1), _dispute(2))
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 2
+    (project.path / ".mutineer/disputes.toml").unlink()
+    assert main(["run", "--format", "json"]) == 0
+    assert (text_engine.runs, _rounds(project)) == (3, 3)
+
+
+def test_a_state_file_from_before_the_survivor_keys_keeps_the_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    _two_rechecks(project)
+    path = project.path / state.STATE_FILE
+    data = json.loads(path.read_text())
+    old = {k: v for k, v in data.items() if k not in ("survivor_keys", "last_pass")}
+    assert set(data) - set(old) == {"survivor_keys", "last_pass"}
+    path.write_text(json.dumps(old))
+    assert main(["run", "--no-reuse", "--format", "json"]) == 0
+    assert _rounds(project) == 2
+
+
+def test_a_first_run_without_mutation_spends_no_round(
+    project: Any, text_engine: TextEngine
+) -> None:
+    assert main(["run", "--no-mutation", "--format", "json"]) == 0
+    assert _rounds(project) == 0
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 0
+
+
+def test_renumbered_survivors_with_the_same_text_keep_the_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    _two_rechecks(project)
+    project.write("tests/test_extra.py", "def test_extra():\n    pass\n")
+    text_engine.overrides = {1: "return x * 4", 2: "return x * 5"}
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 2
+
+
+def test_survivors_now_caught_only_by_implementation_tests_start_a_new_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    _two_rechecks(project)
+    project.write("tests/test_extra.py", "def test_extra():\n    pass\n")
+    text_engine.statuses = {1: ("killed", "survived"), 2: ("killed", "survived")}
+    text_engine.overrides = {3: "return x * 50"}
+    text_engine.statuses[3] = ("survived", "survived")
+    assert main(["run", "--format", "json"]) == 0
+    saved = state.load(project.path)
+    assert saved is not None
+    kinds = sorted(f.kind for f in saved.verdict.findings)
+    assert kinds == ["guarded_by_impl_only", "survivor_rule"]
+    assert saved.rounds == 0
+
+
+def test_survivors_under_a_confirmed_dispute_start_a_new_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    _two_rechecks(project)
+    _write_disputes(project, _dispute(1, "confirmed"), _dispute(2, "confirmed"))
+    text_engine.overrides = {3: "return x * 50"}
+    text_engine.statuses = {3: ("survived", "survived")}
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 0
+
+
+def test_a_survivor_a_recheck_killed_doesnt_keep_the_count(
+    project: Any, text_engine: TextEngine
+) -> None:
+    assert main(["run", "--format", "json"]) == 0
+    text_engine.killed_on_rerun = {f"{FN}__mutmut_1"}
+    assert main(["recheck", "--format", "json"]) == 0
+    assert _rounds(project) == 1
+    project.write("tests/test_extra.py", "def test_extra():\n    pass\n")
+    text_engine.statuses = {2: ("killed", "killed")}
+    assert main(["run", "--format", "json"]) == 0
+    assert _rounds(project) == 0

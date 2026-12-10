@@ -39,8 +39,10 @@ If the report says the suite fails under Mutineer, run the tests with plain pyte
 fail, make them pass without weakening a rule test, then run `next_command`; if they pass,
 stop and report it to the human. If it says to stop because the tests fail only because of
 how Mutineer runs them, stop: report what it says to the human, and don't change the tests
-for it unless asked. If `recheck` exits 3 (round cap) or 4 (no previous run,
-or the merge-base moved), run `mutineer run --format agent` again or hand over.
+for it unless asked. If `recheck` exits 3 (round cap), stop and hand over to the human:
+running `mutineer run` again doesn't reset the cap while the same mutants survive. If it
+exits 4 (no previous run, or the merge-base moved), run `mutineer run --format agent`
+again.
 
 ## The Stop hook
 
