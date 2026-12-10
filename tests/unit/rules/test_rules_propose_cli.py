@@ -121,9 +121,6 @@ def test_propose_leaves_rules_and_tests_untouched(shop, run_git):
     assert run_git(shop, "status", "--porcelain").splitlines() == [f"?? {PROPOSALS_FILE}"]
 
 
-# ---- reject ----
-
-
 def test_reject_a_known_id_removes_it(shop, capsys):
     assert main(["rules", "propose", "--id", "A-001", "--statement", "a"]) == 0
     assert main(["rules", "propose", "--id", "B-001", "--statement", "b"]) == 0
@@ -138,9 +135,6 @@ def test_reject_an_unknown_id_exits_4_and_removes_nothing(shop, capsys):
     assert main(["rules", "reject", "A-001", "Z-001"]) == 4
     assert "no pending proposal Z-001" in capsys.readouterr().err
     assert (shop / PROPOSALS_FILE).read_bytes() == before
-
-
-# ---- rules check ----
 
 
 def test_rules_check_lists_proposals_and_stale_problems(shop, capsys):

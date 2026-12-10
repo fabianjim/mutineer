@@ -87,7 +87,6 @@ def _judge(root: Path, base: str | None, *, no_mutation: bool, no_reuse: bool) -
             update={"duration_s": round(time.monotonic() - started, 3)}
         )
         if last.base_ref != base_ref:
-            # recheck reads the name, so keep the one this run was given
             state.save(root, last.model_copy(update={"base_ref": base_ref}))
         return verdict
 
@@ -114,7 +113,6 @@ def _judge(root: Path, base: str | None, *, no_mutation: bool, no_reuse: bool) -
         diff_score=result.diff_score,
         duration_s=time.monotonic() - started,
     )
-    # a file edited during the run may not match the result, so store no fingerprint then
     after = current_fingerprint(root, config, base_ref, no_mutation=no_mutation)
     state.save(
         root,
@@ -151,9 +149,6 @@ def _last_state(root: Path) -> state.State | None:
         return state.load(root)
     except MutineerError:
         return None
-
-
-# ---- shared with recheck ----
 
 
 def make_engine() -> Engine:

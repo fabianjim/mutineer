@@ -66,7 +66,6 @@ def render(verdict: Verdict, *, color: bool = False, width: int = 100) -> str:
             loc, name, count, reason = answered_parts(f)
             line = "  ".join(p for p in (loc, name, count, f'"{reason}"') if p)
             console.print(Padding(escape(line), (0, 0, 0, 2), expand=False))
-    # rich pads wrapped lines to the wrap width; drop that padding, before any reset code
     return "".join(_TRAILING.sub(r"\1", line) for line in buf.getvalue().splitlines(True))
 
 

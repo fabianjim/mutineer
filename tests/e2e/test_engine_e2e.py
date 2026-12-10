@@ -55,9 +55,6 @@ def summary(run: EngineRun) -> list[tuple[str, str, str, int | None, str | None,
     )
 
 
-# ---- fixture branches ----
-
-
 def test_agent_branch(
     shop_repo: Any, engine: MutmutEngine, ship_rule_map: RuleMap, diff_of: DiffOf
 ) -> None:
@@ -73,7 +70,7 @@ def test_agent_branch(
         "shop.pricing.x_discount",
         "shop.pricing.x_loyalty_points",
     }
-    assert by_run(run, "rule") == []  # no rule test covers pricing
+    assert by_run(run, "rule") == []
     assert run.unmeasured == []  # added lines 9-10 are blank
     assert run.unreached == []
     assert run.tests_by_function == {
@@ -156,9 +153,6 @@ def test_details_for_rule_covered_and_other_files(
             assert r.line is not None and r.original and r.mutated is not None, r
 
 
-# ---- baseline ----
-
-
 @pytest.mark.parametrize("isolation", ["fork", "forkserver"])
 def test_failing_test_with_fresh_and_warm_mutants(
     shop_copy: Any, engine: MutmutEngine, ship_rule_map: RuleMap, diff_of: DiffOf, isolation: str
@@ -198,10 +192,8 @@ def test_failing_test_without_changed_functions(
     assert run.functions == [] and run.results == []
     assert run.baseline_failed
     assert run.baseline_output and "test_broken" in run.baseline_output
-    assert not (root / "mutants").exists()  # mutmut was never called
+    assert not (root / "mutants").exists()
 
-
-# ---- mutmut's clean test run ----
 
 SESSION_LOGGER = """
 
@@ -267,10 +259,9 @@ def test_no_clean_test_run(
 
     run = engine.run(diff_of(root), ship_rule_map, root)
     assert not run.baseline_failed
-    assert len(survivors(run, "rule")) == 4  # rule results unchanged
+    assert len(survivors(run, "rule")) == 4
     seen = sessions(log)
-    assert stats_runs(seen) == 1  # one mutmut run
-    # no test runs where the mutants start from, so a clean run checks nothing
+    assert stats_runs(seen) == 1
     assert clean_runs(seen) == 0
 
     names = [r.name for r in by_run(run, "rule") if r.status == S]
@@ -336,7 +327,7 @@ def test_clean_and_forced_fail_runs_use_only_covering_tests(
 
     run = engine.run(diff_of(root), ship_rule_map, root)
     assert not run.baseline_failed
-    assert len(survivors(run, "rule")) == 4  # rule results unchanged
+    assert len(survivors(run, "rule")) == 4
     (run_starts,) = logged_runs(log)
     covering = {t for ts in run.tests_by_function.values() for t in ts}
     rule_covering = {t for t in covering if ship_rule_map.get(t)}
@@ -356,7 +347,7 @@ def test_clean_and_forced_fail_runs_use_only_covering_tests(
     (rerun_starts,) = logged_runs(log)
     assert started(rerun_starts, "") == []
     forced = started(rerun_starts, "fail")
-    assert len(forced) == 1 and forced[0] in rule_covering  # the rule pass runs rule tests only
+    assert len(forced) == 1 and forced[0] in rule_covering
 
 
 @pytest.mark.parametrize("isolation", ["fork", "forkserver"])
@@ -526,7 +517,7 @@ def test_test_pollution_split_over_stats_children_blocks_under_fork(
     assert run.baseline_failed
     assert run.results == []
     assert run.baseline_output and "test pollution" in run.baseline_output
-    assert "test_b" in run.baseline_output  # the failing child's pytest output
+    assert "test_b" in run.baseline_output
 
 
 def pkg_repo(git_repo: Any, isolation: str, tests: str) -> Path:
@@ -551,7 +542,7 @@ def assert_polluted_kills_block(run: EngineRun) -> None:
     assert run.results == []
     out = run.baseline_output or ""
     assert "test pollution" in out
-    assert "pkg.m.x_f" in out  # the function whose mutants were all killed falsely
+    assert "pkg.m.x_f" in out
     assert "test_b" in out
 
 
@@ -585,8 +576,6 @@ def test_test_pollution_dealt_into_one_stats_child_blocks_under_fork(
     assert_polluted_kills_block(run)
 
 
-# pytest stores the escaped ids of ids=str on the mark and escapes them again in every later
-# session in the same process: the second one sees test_f[1-\\\\u03bc], not test_f[1-\\u03bc]
 ESCAPED_ID_TESTS = """\
 import pytest
 from pkg.m import f, g
@@ -611,15 +600,15 @@ def test_escaped_test_ids_get_a_verdict_under_fork(git_repo: Any, diff_of: DiffO
     root = pkg_repo(git_repo, "fork", ESCAPED_ID_TESTS)
     rule_map = collect_rule_map(root)
     (escaped,) = (t for t in rule_map if "test_f[" in t)
-    assert "\\u03bc" in escaped  # pytest's own escape, once
+    assert "\\u03bc" in escaped
 
     # two children: test_f is in one chunk, so its child is given the listing's id
     run = MutmutEngine(max_children=2).run(diff_of(root), rule_map, root)
     assert not run.baseline_failed, run.baseline_output
-    assert run.tests_by_function["pkg.m.x_f"] == [escaped]  # the same id as the rule map's
+    assert run.tests_by_function["pkg.m.x_f"] == [escaped]
     f_results = [r for r in run.results if r.function == "pkg.m.x_f"]
     assert f_results
-    assert {r.status for r in f_results} <= {K, S}  # real statuses, no timeout
+    assert {r.status for r in f_results} <= {K, S}
     assert K in {r.status for r in by_run(run, "rule") if r.function == "pkg.m.x_f"}
 
 
@@ -650,10 +639,10 @@ def test_crashed_stats_child_shows_its_own_output_under_fork(
     assert run.baseline_failed
     assert run.results == []
     out = run.baseline_output or ""
-    assert "leaving the stats child early" in out  # the crashed child's own output
+    assert "leaving the stats child early" in out
     assert "(exit 3)" in out
-    assert "test pollution" not in out  # no child reported a failing test
-    assert "tests/test_m.py::test_g" not in out  # no --collect-only listing
+    assert "test pollution" not in out
+    assert "tests/test_m.py::test_g" not in out
 
 
 LISTING_COLLECTION_ERROR = """\
@@ -673,7 +662,7 @@ def test_failed_listing_child_shows_its_output_under_fork(git_repo: Any, diff_of
     assert run.baseline_failed
     assert run.results == []
     out = run.baseline_output or ""
-    assert "this module can't be collected" in out  # the listing child's pytest output
+    assert "this module can't be collected" in out
     assert "listing the tests for mutmut's stats run failed" in out
 
 
@@ -769,7 +758,7 @@ def assert_changing_ids_block(run: EngineRun) -> None:
     assert run.baseline_failed
     assert run.results == []
     out = run.baseline_output or ""
-    assert "tests/test_m.py::test_f " in out  # the test, named without its parametrize id
+    assert "tests/test_m.py::test_f " in out
     assert "parametrize ids change between collections" in out
 
 
@@ -846,8 +835,6 @@ def test_crashed_unmutated_check_shows_its_output(
     assert "leaving the unmutated check early" in message
     assert "the unmutated check of pkg.m.x_g crashed (exit 3)" in message
 
-
-# ---- rule tests first ----
 
 PLUS_MODULE = """\
 def f(x):
@@ -1036,8 +1023,6 @@ def test_test_pollution_that_shows_only_rule_first_blocks(
     assert run.results == []
 
 
-# ---- mutmut's stats run ----
-
 PID_LOGGER = """
 
 def pytest_runtest_logstart(nodeid, location):
@@ -1103,14 +1088,14 @@ def test_stats_run_split_over_children(
     single = one.run(diff_of(root), ship_rule_map, root)
     assert not single.baseline_failed
     (single_stats,) = stats_by_pid(log)
-    assert len(single_stats) == 1  # max_children 1: one stats process
+    assert len(single_stats) == 1
     assert sorted(*single_stats.values()) == suite
 
     split = two.run(diff_of(root), ship_rule_map, root)
     assert not split.baseline_failed
     (split_stats,) = stats_by_pid(log)
     assert len(split_stats) == 2
-    assert sorted(t for tests in split_stats.values() for t in tests) == suite  # each test once
+    assert sorted(t for tests in split_stats.values() for t in tests) == suite
     assert split.tests_by_function == single.tests_by_function
     assert statuses(split) == statuses(single)
     assert len(survivors(split, "rule")) == 4
@@ -1122,7 +1107,7 @@ def test_stats_run_split_over_children(
     (split_rerun,) = stats_by_pid(log)
     assert len(single_rerun) == 1 and len(split_rerun) == 2
     rule_tests = {t for tests in split_rerun.values() for t in tests}
-    assert rule_tests and rule_tests <= set(ship_rule_map)  # the listing kept the rule filter
+    assert rule_tests and rule_tests <= set(ship_rule_map)
     assert not split_again.baseline_failed
     assert statuses(split_again) == statuses(single_again)
     assert {r.status for r in split_again.results} == {S}
@@ -1155,9 +1140,6 @@ def test_collection_error_in_stats_run_blocks(
     assert run.results == []
 
 
-# ---- reach and measurability ----
-
-
 EXTRA = """\
 def bonus(total):
     if total > 1000:
@@ -1179,8 +1161,6 @@ def test_untested_new_module_is_unreached(
     run = engine.run(diff_of(root), ship_rule_map, root)
     assert not run.baseline_failed
     assert run.unreached == ["shop.extra.x_bonus", "shop.extra.xǁCouponǁapply"]
-    # mutmut stops early (no changed function has a test), but the mutants still count
-    # as no_tests, so untested code lowers diff_score
     assert run.results
     assert all(r.run == "all" and r.status == N for r in run.results)
     assert {r.function for r in run.results} == set(run.unreached)
@@ -1231,8 +1211,6 @@ def test_function_without_mutants_is_unmeasured(
     assert [(u.line, u.end_line, u.reason) for u in run.unmeasured] == [(12, 12, "no_mutants")]
     assert not (root / "mutants").exists()
 
-
-# ---- rule pass test selection ----
 
 SLOW_RULE_TEST = """\
 import pytest
@@ -1305,9 +1283,6 @@ def test_rule_pass_keeps_a_marker_filter_from_pytest_addopts(
     assert (12, "rate = EXPRESS_FEE") not in survivors(run, "all")
 
 
-# ---- rules about the engine itself ----
-
-
 def _status_outside_mutineer(root: Path) -> list[str]:
     out = subprocess.run(
         ["git", "status", "--porcelain", "--ignored", "--untracked-files=all"],
@@ -1331,16 +1306,16 @@ def test_run_writes_only_under_mutants(
 ) -> None:
     shop_copy.checkout("agent-gap")
     root = shop_copy.path
-    (root / ".gitignore").write_text(".venv/\n")  # no __pycache__/, no mutants/
+    (root / ".gitignore").write_text(".venv/\n")
     shop_copy.commit("gitignore without __pycache__")
     before = _status_outside_mutineer(root)
     assert before == []
 
-    run = engine.run(diff_of(root), ship_rule_map, root)  # both passes and mutmut show
+    run = engine.run(diff_of(root), ship_rule_map, root)
     assert by_run(run, "rule")
     names = [r.name for r in by_run(run, "rule") if r.status == S]
     engine.rerun(names, ship_rule_map, root)
-    no_change = engine.run(diff_of(root, "agent-gap"), ship_rule_map, root)  # pytest baseline
+    no_change = engine.run(diff_of(root, "agent-gap"), ship_rule_map, root)
     assert no_change.functions == [] and not no_change.baseline_failed
 
     assert _status_outside_mutineer(root) == before
@@ -1386,8 +1361,6 @@ def test_stale_mutants_dir_from_another_branch(
     assert (2, "if member or total > 100:") in survivors(run, "all")
     assert all("stale" not in t for ts in run.tests_by_function.values() for t in ts)
 
-
-# ---- rerun ----
 
 THRESHOLD_TEST = """\
 import pytest
@@ -1444,8 +1417,6 @@ def test_rerun_with_failing_test(
     assert again.baseline_failed
     assert again.baseline_output and "test_broken" in again.baseline_output
 
-
-# ---- ground truth: predicted functions == what mutmut generates ----
 
 CORPUS = '''\
 """Module docstring."""
@@ -1555,7 +1526,7 @@ def test_predicted_functions_match_what_mutmut_generates(
     )
     git_repo.write(".gitignore", "mutants/\n")
     git_repo.commit("base")
-    git_repo.write("src/pkg/tricky.py", CORPUS)  # untracked: every line is added
+    git_repo.write("src/pkg/tricky.py", CORPUS)
 
     run = engine.run(diff_of(root), {}, root)
     predicted = {f.mutmut_name for f in run.functions}
@@ -1610,5 +1581,5 @@ def test_predicted_functions_match_what_mutmut_generates(
         "no_mutants"
     )
     assert reason_of("        return count + 1") == "no_mutants"
-    assert all(u.line != 1 for u in run.unmeasured)  # the module docstring is ignored
+    assert all(u.line != 1 for u in run.unmeasured)
     assert textwrap.dedent(CORPUS) == CORPUS

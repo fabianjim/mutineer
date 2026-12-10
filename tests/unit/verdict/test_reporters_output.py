@@ -45,17 +45,9 @@ def mixed_verdict(build: Any) -> Verdict:
     )
 
 
-##
-# json
-
-
 def test_json_is_the_full_verdict(build: Any) -> None:
     verdict = mixed_verdict(build)
     assert Verdict.model_validate_json(json.render(verdict)) == verdict
-
-
-##
-# agent
 
 
 @pytest.mark.rule("TRIAGE-001")
@@ -97,10 +89,6 @@ def test_agent_instruction_depends_on_what_is_left(build: Any) -> None:
     assert instruction(confirmed) == agent.DONE_INSTRUCTION
 
 
-##
-# markdown
-
-
 def test_markdown_puts_blocking_agent_and_human_findings_in_their_own_sections(
     build: Any,
 ) -> None:
@@ -129,10 +117,6 @@ def test_markdown_without_findings(build: Any) -> None:
 )
 def test_markdown_code_spans_survive_backticks(text: str, expected: str) -> None:
     assert markdown.code(text) == expected
-
-
-##
-# terminal
 
 
 def test_terminal_lists_block_first_without_colour_by_default(build: Any) -> None:
@@ -178,10 +162,6 @@ def test_terminal_wraps_long_text_without_trailing_spaces(build: Any) -> None:
         text = terminal.render(decide([finding], base="abc", head="WORKTREE"), color=color)
         assert len(text.splitlines()) > 4
         assert all(not line.replace("\x1b[0m", "").endswith(" ") for line in text.splitlines())
-
-
-##
-# answered questions
 
 
 def answered_verdict(build: Any) -> Verdict:

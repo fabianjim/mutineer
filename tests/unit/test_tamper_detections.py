@@ -382,9 +382,6 @@ def test_unittest_skip_counts_under_any_import_name(tamper_repo, imports, decora
     assert finding.evidence["test"] == f"{RULE_PATH}::TestUnit::test_is"
 
 
-# ---- precedence: one finding per test, first kind in table order ----
-
-
 def test_marker_removed_beats_weakened(tamper_repo):
     base = 'import pytest\n\n@pytest.mark.rule("SHIP-003")\ndef test_p():\n    assert f() == 5\n'
     head = "import pytest\n\ndef test_p():\n    assert f() >= 5\n"
@@ -426,8 +423,6 @@ def test_location_is_first_affected_assertion(tamper_repo):
     head = (tamper_repo.path / RULE_PATH).read_text()
     assert finding.location.line == _line_of(head, "assert quote(10) >= 5")
 
-
-# ---- severity: WARN only when every guarded rule changed in rules.toml ----
 
 TWO_RULES = (
     'import pytest\n\n@pytest.mark.rule("SHIP-003", "PAY-001")\ndef test_p():\n'

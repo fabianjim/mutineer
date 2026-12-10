@@ -65,7 +65,7 @@ def _base_rules(
     try:
         sha = gitdiff.merge_base(root, base_ref)
     except ConfigError as exc:
-        if base_ref:  # asked for explicitly: a bad ref is an error
+        if base_ref:
             raise
         return None, f"Not compared with a base ({exc})."
     text = gitdiff.read_base_file(root, sha, rules_file)

@@ -129,7 +129,6 @@ def _class_body(scope: _Scope, name: str) -> _Scope | None:
     """The body of the last class ``name`` binds in ``scope``, or None if it isn't a class."""
     last: ast.stmt | None = None
     for stmt in _statements(scope):
-        # a block's own statements are walked separately
         if not isinstance(stmt, _BLOCKS) and name in set(_names([stmt])):
             last = stmt
     return last.body if isinstance(last, ast.ClassDef) else None

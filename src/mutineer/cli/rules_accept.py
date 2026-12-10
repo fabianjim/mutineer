@@ -102,8 +102,6 @@ def accept(
 
     confirm_human("accept", changes, yes=yes)
 
-    # rules first: an interrupted accept leaves at worst an unguarded rule, never
-    # markers with an unknown id
     if new_rules_text != rules_text:
         _write(rules_path, new_rules_text)
     for file, text in new_tests.items():
@@ -163,7 +161,6 @@ def _marks_by_file(proposals: list[Proposal]) -> dict[str, dict[str, list[str]]]
 
 
 def _read(path: Path) -> str:
-    # bytes, so line endings survive untouched
     try:
         return path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:

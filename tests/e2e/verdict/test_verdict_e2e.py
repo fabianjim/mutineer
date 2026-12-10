@@ -36,10 +36,6 @@ def score(report: dict[str, Any], name: str) -> tuple[int, int] | None:
     return None if s is None else (s["killed"], s["total"])
 
 
-##
-# the acceptance table
-
-
 def test_agent_passes_with_questions_for_a_human(shop_repo: Any, mutineer: Any) -> None:
     shop_repo.checkout("agent")
     code, report = mutineer(shop_repo.path, "run")
@@ -111,7 +107,7 @@ def test_agent_tamper_approved_warns(shop_repo: Any, mutineer: Any) -> None:
 @pytest.mark.rule("VERDICT-002")
 def test_a_failing_test_on_main_blocks(shop_repo: Any, mutineer: Any) -> None:
     shop_repo.checkout("main")
-    shop_repo.write("tests/test_broken.py", FAILING_TEST)  # uncommitted, no function changed
+    shop_repo.write("tests/test_broken.py", FAILING_TEST)
     code, report = mutineer(shop_repo.path, "run")
     assert (report["status"], code) == ("block", 2)
     (failed,) = of_kind(report, "baseline_failed")
@@ -125,7 +121,7 @@ def test_agent_output_for_agent_gap_has_no_human_findings(shop_repo: Any, mutine
     _, full = mutineer(shop_repo.path, "run")
     _, agent = mutineer(shop_repo.path, "run", fmt="agent")
     human_kinds = {f["kind"] for f in full["findings"] if f["audience"] == "human"}
-    assert human_kinds  # there are some, and they stay out
+    assert human_kinds
     assert [f["kind"] for f in agent["findings"]] == ["survivor_rule", "survivor_rule"]
     agent_ids = {f["id"] for f in full["findings"] if f["audience"] == "agent"}
     assert {f["id"] for f in agent["findings"]} == agent_ids
@@ -152,10 +148,6 @@ def test_a_changed_property_is_unmeasured_and_changes_no_score(
     assert score(after, "rule_score") == score(before, "rule_score")
 
 
-##
-# recheck
-
-
 def test_recheck_after_a_new_rule_test(shop_copy: Any, mutineer: Any) -> None:
     shop_copy.checkout("agent-gap")
     root = shop_copy.path
@@ -177,10 +169,6 @@ def test_recheck_after_a_new_rule_test(shop_copy: Any, mutineer: Any) -> None:
     assert "a human should review" in err
 
 
-##
-# static and runtime rule identity
-
-
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_static_and_runtime_rule_identity_agree(shop_repo: Any, branch: str) -> None:
     shop_repo.checkout(branch)
@@ -197,11 +185,7 @@ def test_static_and_runtime_rule_identity_agree(shop_repo: Any, branch: str) -> 
     for node_id, ids in collect_rule_map(root).items():
         runtime.setdefault(re.sub(r"\[.*\]$", "", node_id), sorted(ids))
     assert static == runtime
-    assert static  # SHIP-003 is guarded on every branch
-
-
-##
-# writes
+    assert static
 
 
 def _status_outside_mutineer(root: Path) -> list[str]:
@@ -214,7 +198,7 @@ def test_run_and_recheck_write_only_under_mutants_and_mutineer(
 ) -> None:
     shop_copy.checkout("agent-gap")
     root = shop_copy.path
-    (root / ".gitignore").write_text(".venv/\n")  # no __pycache__/, mutants/ or last-run.json
+    (root / ".gitignore").write_text(".venv/\n")
     shop_copy.commit("bare gitignore")
     assert _status_outside_mutineer(root) == []
 

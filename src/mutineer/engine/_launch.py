@@ -184,7 +184,6 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-# bound here: _forget_mutineer drops mutineer's modules before mutmut is imported
 from mutineer.pytest_sessions import cache_args
 
 SUPPORTED = ((3, 8), (3, 9))
@@ -256,7 +255,7 @@ def _check_version() -> str:
         version = metadata.version("mutmut")
     except metadata.PackageNotFoundError:
         _fail(EXIT_VERSION, "mutmut is not installed; install mutmut>=3.8,<3.9 in this environment")
-        raise  # unreachable
+        raise
     if not version_ok(version):
         _fail(EXIT_VERSION, f"mutmut {version} is not supported; install mutmut>=3.8,<3.9")
     return version
@@ -303,7 +302,7 @@ def _print_functions(files: list[str]) -> None:
         try:
             source = Path(name).read_text(encoding="utf-8")
             mutated = mutate_file_contents(name, source)
-        except Exception:  # unparsable: mutmut copies such files unmutated
+        except Exception:
             out[name] = []
             continue
         out[name] = sorted({m.partition("__mutmut_")[0] for m in mutated.mutant_names})
@@ -331,14 +330,14 @@ def main(argv: list[str]) -> None:
         return
 
     _forget_mutineer()
-    from mutmut.__main__ import cli  # imported after the override on purpose
+    from mutmut.__main__ import cli
 
     if command == "show":
         for name in args:
             print(RECORD_SEP + name, flush=True)
             try:
                 cli.main(["show", name], prog_name="mutmut", standalone_mode=False)
-            except Exception as exc:  # unknown name: report it, keep going
+            except Exception as exc:
                 print(f"!error: {type(exc).__name__}: {exc}")
             sys.stdout.flush()
         return
@@ -366,8 +365,6 @@ def main(argv: list[str]) -> None:
         try:
             cli()
         except SystemExit as exc:
-            # click ends a normal run with SystemExit(0); anything else is mutmut failing,
-            # or a forked child that escaped
             if os.getpid() != owner:
                 raise
             if exc.code not in (0, None):
@@ -375,18 +372,13 @@ def main(argv: list[str]) -> None:
         sys.stdout.flush()
         code = 0
         if failure is None and not _stale_ids(temp_root, _UNMUTATED):
-            # its sessions need temp_root; it reruns, without a mutant, the ids pytest found
-            # no test by under one, so ids that change on their own are reported below
             under_mutant = _stale_ids(temp_root, _MUTANT)
             code = check_full_kills(sorted({i for ids in under_mutant.values() for i in ids}))
-        # whatever else failed: a test mutmut couldn't select explains it
         if _report_stale_ids(temp_root):
             code = 1
         elif failure is not None:
             raise failure
     finally:
-        # forked children leave through os._exit; one that escaped with an exception must
-        # not remove the dir its siblings still use
         if os.getpid() == owner:
             shutil.rmtree(temp_root, ignore_errors=True)
     if code:
@@ -460,12 +452,11 @@ def _scope_baseline_runs() -> None:
 
     original_tests_for = mutmut_main.tests_for_mutant_names
     original_forced_fail = PytestRunner.run_forced_fail
-    # the covering tests, known once mutmut asks for the clean run's tests; None: not scoped
     covering: list[str] | None = None
 
     def tests_for_mutant_names(mutant_names: Any) -> list[str]:
         nonlocal covering
-        if not mutant_names:  # no names means every mutant, so every test
+        if not mutant_names:
             covering = None
             return sorted(original_tests_for(mutant_names))
         test_map = state().tests_by_mangled_function_name
@@ -474,7 +465,6 @@ def _scope_baseline_runs() -> None:
             if not name.endswith(_GLOB_SUFFIX):
                 tests |= set(original_tests_for([name]))
                 continue
-            # the keys never contain the suffix, so mutmut's own match finds nothing
             pattern = name[: -len(_GLOB_SUFFIX)]
             for key, of_key in test_map.items():
                 if fnmatch.fnmatchcase(key, pattern):
@@ -490,16 +480,15 @@ def _scope_baseline_runs() -> None:
         if covering is None:
             return int(original_forced_fail(self))
         if not covering:
-            return 1  # no requested mutant has a test, so none will run
+            return 1
         code = int(self.run_tests(mutant_name=None, tests=covering))
-        if code == 0:  # the covering tests swallowed the failure: try them all, as mutmut does
+        if code == 0:
             return int(original_forced_fail(self))
         return code
 
     def fork_forced_fail(self: Any) -> int:
         return int(isolation.run_in_fork(self.test_runner.run_forced_fail))
 
-    # a list, not a set: pytest runs the tests in this order
     mutmut_main.tests_for_mutant_names = tests_for_mutant_names  # type: ignore[assignment]
     PytestRunner.run_forced_fail = forced_fail  # type: ignore[method-assign]
     isolation.ForkServerRunner.run_clean_tests = skipped  # type: ignore[method-assign]
@@ -528,7 +517,7 @@ def _own_temp_dirs(root: str, *, rule_first: bool = False) -> None:
     original = PytestRunner.execute_pytest
 
     def execute_pytest(self: Any, params: list[str], **kwargs: Any) -> int:
-        import pytest  # here, not above: under forkserver the launcher never imports pytest
+        import pytest
 
         class OwnBasetemp:
             @pytest.hookimpl(tryfirst=True)
@@ -547,20 +536,17 @@ def _own_temp_dirs(root: str, *, rule_first: bool = False) -> None:
         cache = cache_args(tempfile.mkdtemp(dir=root))
         try:
             return int(original(self, [*cache, *params], **kwargs))
-        except BadTestExecutionCommandsException:  # pytest's usage error, exit 4
+        except BadTestExecutionCommandsException:
             stale = _changed_ids(params, collected.nodeids)
             if not stale:
                 raise
             mutant = os.environ.get("MUTANT_UNDER_TEST", "")
             under_mutant = "__mutmut_" in mutant
             kind = _MUTANT if under_mutant else _UNMUTATED
-            # every process can append here; the launcher reads it once mutmut is done
             with open(os.path.join(root, _STALE_IDS_FILE), "a", encoding="utf-8") as file:
                 file.writelines(f"{kind}\t{test}\t{missing}\n" for test, missing in stale)
             if not under_mutant:
                 return EXIT_STALE_IDS
-            # the mutant changed the ids, unless they change on every import, which the
-            # launcher's rerun without a mutant tells apart; a kill either way
             if rule_first and _owns_stale(mutant, stale, collected.rule_tests):
                 return EXIT_RULE_KILLED
             return 1
@@ -581,7 +567,6 @@ def _collected_plugin() -> Any:
     class Collected:
         def __init__(self) -> None:
             self.nodeids: set[str] = set()
-            # the parametrized tests, without their ids, whose items carry a rule id
             self.rule_tests: set[str] = set()
 
         @pytest.hookimpl(hookwrapper=True)
@@ -740,7 +725,6 @@ def _rule_first_plugin(
             items[:] = rule + other
 
         def pytest_runtest_logreport(self, report: Any) -> None:
-            # the reports that end a -x session; an xfail is reported as skipped
             if self.first_failed is None and report.failed:
                 self.first_failed = report.nodeid
 
@@ -778,19 +762,18 @@ def _split_stats_run() -> None:
 
     def collect_stats(self: Any, tests: Any) -> int:
         tests = list(tests) if tests is not None else None
-        if tests:  # incremental: never for Mutineer
+        if tests:
             return int(original(self, tests))
-        # ownership comes back only through a split child's payload
         split = _OWNERSHIP is not None
         if not split and min(self.max_workers, STATS_CHILDREN) <= 1:
             return int(original(self, tests))
         try:
             ids = sorted(self.list_all_tests().ids)
-        except ChildProcessError as exc:  # how the listing child reports a collection error
+        except ChildProcessError as exc:
             print(f"mutineer: listing the tests for mutmut's stats run failed: {exc}")
             return 1
         k = min(self.max_workers, STATS_CHILDREN, len(ids))
-        if k < 1 or (k == 1 and not split):  # no ids fails in mutmut's own run as it always did
+        if k < 1 or (k == 1 and not split):
             return int(original(self, tests))
         code, _ = _stats_in_children(
             lambda: self.test_runner_class(**self.test_runner_args),
@@ -799,14 +782,13 @@ def _split_stats_run() -> None:
         return code
 
     def fork_collect_stats(self: Any, tests: Any) -> int:
-        chunks = [list(tests)] if tests else None  # incremental: never for Mutineer
+        chunks = [list(tests)] if tests else None
         if chunks is None:
-            # in a child: a pytest session in the launcher would make every later one in
-            # its forks re-escape ids pytest stored on a parametrize mark
+
             def list_tests() -> list[str] | None:
                 try:
                     return sorted(self.list_all_tests().ids)
-                except CollectTestsFailedException:  # pytest's output above says why
+                except CollectTestsFailedException:
                     return None
 
             ((_, ids, output),) = _in_children([list_tests], limit=1, capture=True)
@@ -814,7 +796,6 @@ def _split_stats_run() -> None:
                 print(output, end="")
                 print("mutineer: listing the tests for mutmut's stats run failed")
                 return 1
-            # no ids: one empty chunk, mutmut's own "every test", which fails as it always did
             k = max(1, min(self.max_workers, STATS_CHILDREN, len(ids)))
             chunks = [ids[i::k] for i in range(k)]
         code, tests_failed = _stats_in_children(lambda: self.test_runner, chunks, show_output=True)
@@ -868,7 +849,7 @@ def _stats_in_children(
                 sent = dict(sent)
                 payloads.append(sent.pop(_OWNERS_KEY))
             result = StatsResult.from_dict(sent) if sent is not None else None
-        except Exception:  # a cut-off result
+        except Exception:
             result = None
         if result is None:
             print(output, end="")
@@ -880,9 +861,8 @@ def _stats_in_children(
         for key, of_key in result.tests_by_mangled_function_name.items():
             state().tests_by_mangled_function_name[key] |= of_key
         state().duration_by_test.update(result.duration_by_test)
-        state().stats_time = result.stats_time  # as mutmut does; it overwrites it anyway
+        state().stats_time = result.stats_time
         for key, callers in result.function_dependencies.items():
-            # several children can report the same function: keep every edge
             state().function_dependencies[key] |= callers
         failed = failed or result.exit_code
         tests_failed = tests_failed or result.exit_code not in (0, EXIT_STALE_IDS)
@@ -910,13 +890,11 @@ def _in_children(
     import traceback
 
     results: list[tuple[int, Any, str]] = [(1, None, "")] * len(jobs)
-    # pid -> job index, its pipe's read end and its output file
     readers: dict[int, tuple[int, int, Any]] = {}
-    running: set[int] = set()  # pids not reaped yet
+    running: set[int] = set()
 
     def collect(pid: int) -> None:
         index, read_fd, out = readers.pop(pid)
-        # read the pipe to the end before waiting: a child blocks on a full pipe
         with os.fdopen(read_fd, "rb") as pipe:
             payload = pipe.read()
         _, status = os.waitpid(pid, 0)
@@ -924,7 +902,7 @@ def _in_children(
         code = os.waitstatus_to_exitcode(status)
         value, output = None, ""
         if code == 0:
-            with contextlib.suppress(Exception):  # an empty or cut-off payload
+            with contextlib.suppress(Exception):
                 value = pickle.loads(payload)
         if out is not None:
             out.seek(0)
@@ -935,14 +913,14 @@ def _in_children(
         try:
             for index, job in enumerate(jobs):
                 if len(running) >= limit:
-                    collect(next(iter(readers)))  # the oldest
+                    collect(next(iter(readers)))
                 out = files.enter_context(tempfile.TemporaryFile()) if capture else None
                 read_fd, write_fd = os.pipe()
                 pid = os.fork()
                 if pid == 0:
                     try:
                         os.close(read_fd)
-                        if out is not None:  # for good: the child ends here
+                        if out is not None:
                             raw = io.FileIO(out.fileno(), "w", closefd=False)
                             sys.stdout = sys.stderr = io.TextIOWrapper(
                                 raw, encoding="utf-8", errors="replace", write_through=True
@@ -960,10 +938,9 @@ def _in_children(
             while readers:
                 collect(next(iter(readers)))
         finally:
-            # only left over when this process failed half-way: leave no orphan behind
             for _, read_fd, _ in readers.values():
                 os.close(read_fd)
-            for pid in running:  # not reaped yet, so the pid is still this child's
+            for pid in running:
                 os.kill(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
     return results
@@ -1034,8 +1011,8 @@ def _watch_full_kills() -> Callable[[Sequence[str]], int]:
         make_runner: Callable[[], Any], tests: list[str], function: str | None
     ) -> int:
         global _CHECK_FUNCTION
-        set_mutant_under_test("")  # mutmut's value for the clean run
-        _CHECK_FUNCTION = function  # in this forked child only: the rule-first plugin reads it
+        set_mutant_under_test("")
+        _CHECK_FUNCTION = function
         return int(make_runner().run_tests(mutant_name=None, tests=tests))
 
     def check(stale: Sequence[str] = ()) -> int:
@@ -1050,12 +1027,10 @@ def _watch_full_kills() -> Callable[[Sequence[str]], int]:
             covering = test_map.get(function)
             if not covering or 0 in codes:
                 continue
-            # the list its mutants got: ForkServerRunner sends list(tests) of this very set;
-            # ForkRunner.submit sorts that list by duration (a stable sort)
             tests = list(covering)
             if under_fork:
                 tests.sort(key=lambda t: durations[t])
-            if _OWNERS is not None:  # the plugin then moves this function's owning tests first
+            if _OWNERS is not None:
                 tests = _owning_first(tests, _OWNERS.get(function, {}))
             functions_by_tests.setdefault(tuple(tests), []).append(function)
         if not functions_by_tests and not stale:
@@ -1064,22 +1039,18 @@ def _watch_full_kills() -> Callable[[Sequence[str]], int]:
         def make_runner() -> Any:
             if under_fork:
                 return runner.test_runner
-            # under forkserver the launcher never imports pytest: build the runner in the child
             return runner.test_runner_class(**runner.test_runner_args)
 
         lists = list(functions_by_tests)
-        # every function of a list gets that same order from the plugin: give it the first
         jobs = [
             functools.partial(run_unmutated, make_runner, list(tests), functions_by_tests[tests][0])
             for tests in lists
         ]
-        if stale:  # its result is only whether pytest finds them: execute_pytest records that
+        if stale:
             jobs.append(functools.partial(run_unmutated, make_runner, list(stale), None))
         results = _in_children(jobs, limit=runner.max_workers, capture=True)
         failed = 0
         for key, (code, sent, output) in zip(lists, results[: len(lists)], strict=True):
-            # 5: pytest collected none of them, as for the mutants, whose status says so
-            # EXIT_STALE_IDS: the launcher reports the test once mutmut is done
             if sent in (0, 5, EXIT_STALE_IDS):
                 continue
             functions = ", ".join(functions_by_tests[key])
@@ -1104,8 +1075,6 @@ def _watch_full_kills() -> Callable[[Sequence[str]], int]:
         cls.stop_all_workers = recording_stop(cls.stop_all_workers)  # type: ignore[method-assign]
     return check
 
-
-# ---- seam ownership ----
 
 _CONSTRUCTORS = frozenset({"__init__", "__new__", "__post_init__"})
 _CANCELLING = frozenset({"__init__", "__post_init__"})
@@ -1146,7 +1115,7 @@ class _CodeInfo:
     its own lines). Constructors have none of the other three.
     """
 
-    code: Any  # kept, so its id isn't reused while it is cached
+    code: Any
     stop: bool = False
     generator: bool = False
     method_of: Any = None
@@ -1213,13 +1182,11 @@ class _Ownership:
         self.owners: dict[str, dict[str, set[str]]] = {}
         self.rules_by_test: dict[str, list[str]] = {}
         self.test: str | None = None
-        self.wanted: frozenset[str] = frozenset()  # the current test's live seamed rules
+        self.wanted: frozenset[str] = frozenset()
         self.frames_walked = 0
         self._codes: dict[int, _CodeInfo] = {}
         self._functions: dict[str, _CodeInfo | None] = {}
         self._frames: dict[int, tuple[Any, tuple[frozenset[str], tuple[Any, ...]]]] = {}
-
-    # ---- tests ----
 
     def start_test(self, test: str, rules: Sequence[str]) -> None:
         self.test = test
@@ -1230,9 +1197,7 @@ class _Ownership:
     def end_test(self) -> None:
         self.test = None
         self.wanted = frozenset()
-        self._frames.clear()  # drops the frames, and what they hold
-
-    # ---- seams ----
+        self._frames.clear()
 
     def _resolve_pending(self) -> None:
         changed = False
@@ -1243,7 +1208,7 @@ class _Ownership:
             self.state[rule] = seam
             self.pending.discard(rule)
             changed = True
-        if changed:  # every classification depends on the seams
+        if changed:
             self._codes.clear()
             self._functions.clear()
             self._frames.clear()
@@ -1254,8 +1219,6 @@ class _Ownership:
             seam = _resolve_seam(self.seams[rule])
             self.state[rule] = seam
             self.pending.discard(rule)
-
-    # ---- hits ----
 
     def hit(self, name: str, frame: Any) -> None:
         """Record F (``name``, mutmut's mangled name) under the current test, if it owns it."""
@@ -1273,7 +1236,7 @@ class _Ownership:
             return
         try:
             owned = self._owned(name, frame) & live
-        except Exception:  # an object that breaks the walk: own as without a seam
+        except Exception:
             owned = live
         if owned:
             of_function.setdefault(test, set()).update(owned)
@@ -1296,7 +1259,7 @@ class _Ownership:
         for frame, info in reversed(chain):
             if not info.neutral:
                 summary = self._step(info, _FrameArg(frame, info.arg), summary)
-            if not info.generator:  # a generator resumes under other callers
+            if not info.generator:
                 self._remember(frame, summary)
         function = self._function_info(name)
         if function is None:
@@ -1339,7 +1302,7 @@ class _Ownership:
         if info.method_of is not None and not info.static:
             value = first.get()
             if building and any(value is obj for obj in building):
-                return summary  # a constructor on this very object is still running
+                return summary
         if mro_rules and value is not _MISSING:
             mro = _mro_of(value)
             if info.method_of in mro:
@@ -1347,8 +1310,6 @@ class _Ownership:
         if not new:
             return summary
         return owned | new, building
-
-    # ---- classification ----
 
     def _info(self, code: Any, f_globals: dict[str, Any]) -> _CodeInfo:
         cached = self._codes.get(id(code))
@@ -1428,8 +1389,6 @@ class _Ownership:
                 info = self._info(code, vars(module))
         self._functions[name] = info
         return info
-
-    # ---- result ----
 
     def payload(self) -> dict[str, Any]:
         """What a stats child sends back: ownership, each test's rule ids, each seam's state."""
@@ -1587,7 +1546,7 @@ def _ownership_hook(original: Callable[..., Any], ownership: _Ownership) -> Call
             return
         busy = True
         try:
-            ownership.hit(name, sys._getframe(1))  # mutmut's trampoline
+            ownership.hit(name, sys._getframe(1))
         finally:
             busy = False
 
@@ -1639,8 +1598,6 @@ def _merge_owners(
             if seam.get("resolved"):
                 resolved.add(rule)
             else:
-                # a final reason beats "not imported here"; then the smallest, so every
-                # isolation mode writes the same file
                 candidate = (not seam["final"], seam["reason"])
                 if rule not in reasons or candidate < reasons[rule]:
                     reasons[rule] = candidate

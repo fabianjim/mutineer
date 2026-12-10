@@ -94,10 +94,8 @@ ENV_VARS = (
     "PYTHONHASHSEED",
 )
 
-# Mutineer's own output, relative to the project root (``state.STATE_FILE`` included)
 _OWN_OUTPUT = ["mutants/", ".mutineer/last-run.json"]
 _SKIP_DIRS = {"__pycache__"}
-# mutmut copies these besides any configured ``also_copy``
 _MUTMUT_ALSO_COPY = [
     "tests/",
     "test/",
@@ -108,7 +106,6 @@ _MUTMUT_ALSO_COPY = [
     "Pipfile.lock",
     "pdm.lock",
 ]
-# mutmut's per-module result file, rewritten in its copy of the sources after every mutant
 _MUTMUT_RESULTS = ".meta"
 _DELETED = "deleted"
 _SHOWN = 10
@@ -199,9 +196,6 @@ def differences(stored: Fingerprint, current: Fingerprint) -> list[str]:
     return out
 
 
-# ---- inputs ----
-
-
 def _worktree(root: Path, merge_base: str) -> dict[str, str]:
     top, changes = gitdiff.repository_changes(root, merge_base, _OWN_OUTPUT)
     out = {}
@@ -248,11 +242,7 @@ def _python() -> list[Any]:
         if not f.name.endswith(_MUTMUT_RESULTS)
     }
     dists = sorted(f"{d.name}=={d.version}" for d in metadata.distributions() if d.metadata)
-    # a fixed order and no key names: the values only feed a hash
     return [sys.version, sys.executable, mutineer.__version__, _digest(files), dists]
-
-
-# ---- mutmut's config, read as mutmut 3.8 reads it ----
 
 
 def _mutmut_table(root: Path) -> dict[str, Any]:
@@ -302,14 +292,10 @@ def _guess_source_paths(root: Path) -> list[str]:
     return [name + ".py"] if (root / (name + ".py")).is_file() else []
 
 
-# ---- helpers ----
-
-
 def _file_hash(path: Path) -> str:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError as exc:
-        # a dangling link, a directory where a file was, or a file we can't read
         return f"unreadable:{type(exc).__name__}"
 
 

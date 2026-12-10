@@ -37,7 +37,7 @@ Reason = Literal[
     "decorated", "module_level", "outside_source_paths", "excluded_by_config", "no_mutants"
 ]
 
-CLASS_SEPARATOR = "ǁ"  # U+01C1, mutmut's method separator
+CLASS_SEPARATOR = "ǁ"
 _MUTABLE_DECORATORS = frozenset({"staticmethod", "classmethod"})
 
 
@@ -164,9 +164,6 @@ def function_refs(path: str, text: str) -> dict[str, FunctionRef]:
     return out
 
 
-# ---- internals ----
-
-
 def _touched_lines(cf: ChangedFile) -> tuple[set[int], set[int]]:
     """(changed head lines, anchor lines of pure deletions)."""
     changed: set[int] = set()
@@ -248,7 +245,7 @@ def _docstring_lines(text: str) -> set[int]:
 class _Region:
     """A top-level construct's lines and what a change there means."""
 
-    first: int  # first line, decorators included
+    first: int
     last: int
     kind: Literal["function", "decorated", "module_level"]
     qualname: str | None = None
@@ -288,7 +285,6 @@ def _analyze_file(out: ChangedCode, cf: ChangedFile, text: str) -> None:
     try:
         wrapper = MetadataWrapper(cst.parse_module(text))
     except cst.ParserSyntaxError:
-        # mutmut skips files libcst cannot parse, so nothing here gets mutants
         _add_ranges(out, cf.path, sorted(changed), "no_mutants")
         return
     positions = wrapper.resolve(PositionProvider)
@@ -314,8 +310,6 @@ def _analyze_file(out: ChangedCode, cf: ChangedFile, text: str) -> None:
             unmeasured.setdefault("decorated", []).append(line)
         else:
             hits.setdefault(reg, set()).add(line)
-    # a pure deletion changes the function it was cut from; deleted module code leaves
-    # nothing behind to measure, so it is not reported
     for line in sorted(deletions):
         reg = region_of(line)
         if reg is None:

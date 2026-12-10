@@ -39,10 +39,6 @@ def agent_gap(build: Any) -> Any:
     )
 
 
-##
-# the agent-gap shape: survivors to the agent, implementation-only kills to a human
-
-
 @pytest.mark.rule("TRIAGE-001")
 def test_only_mutants_no_test_catches_in_rule_covered_code_go_to_the_agent(
     build: Any, ship_rules: RulesFile
@@ -58,7 +54,6 @@ def test_only_mutants_no_test_catches_in_rule_covered_code_go_to_the_agent(
     assert all(f.severity == Severity.WARN and f.rules == ["SHIP-003"] for f in agent)
     assert [f.evidence["mutated"] for f in agent] == ["if total > M:", "rate = _rate(None)"]
     assert result.survivor_names == [f"{build.quote}__mutmut_2", f"{build.quote}__mutmut_5"]
-    # everything else is for a human
     human = [f for f in result.findings if f.audience == Audience.HUMAN]
     assert kinds(human) == ["guarded_by_impl_only", "unmeasured_change"]
 
@@ -105,10 +100,6 @@ def test_guarded_by_impl_only_is_one_finding_per_function_with_rule_pass_text(
         ("rate = F", "killed", "survived"),
         ("rate -= F", "killed", "survived"),
     ]
-
-
-##
-# the rest of the two-pass table
 
 
 @pytest.mark.parametrize(
@@ -163,10 +154,6 @@ def test_inconclusive_mutants_count_in_neither_score(build: Any, ship_rules: Rul
     ]
 
 
-##
-# functions no rule test covers
-
-
 def test_survivors_without_a_rule_are_one_question_per_function(
     build: Any, ship_rules: RulesFile
 ) -> None:
@@ -214,10 +201,6 @@ def test_unreached_functions_get_one_finding_and_lower_the_diff_score(
     assert kinds(result.findings) == ["unreached"]
     assert result.findings[0].evidence == {"function": new, "mutants": 2}
     assert result.diff_score == Score(killed=0, total=2)
-
-
-##
-# unmeasured changes
 
 
 @pytest.mark.rule("TRIAGE-002")
@@ -268,10 +251,6 @@ def test_every_unmeasured_reason_is_reported(
     assert result.diff_score == Score(killed=0, total=0)
 
 
-##
-# baseline and empty runs
-
-
 def test_a_failing_baseline_is_a_block_and_leaves_no_score(
     build: Any, ship_rules: RulesFile
 ) -> None:
@@ -290,10 +269,6 @@ def test_nothing_changed_gives_an_empty_diff_score(build: Any, ship_rules: Rules
     assert result.findings == []
     assert result.rule_score is None
     assert result.diff_score == Score(killed=0, total=0)
-
-
-##
-# questions for a human name the function and point at its lines
 
 
 def test_human_findings_name_the_function_and_point_at_its_lines(

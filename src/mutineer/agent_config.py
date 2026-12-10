@@ -145,7 +145,6 @@ def merge_json_hook(root: Path, rel: str, command: str) -> Step:
 
 
 def _install_codex_hook(root: Path, command: str) -> Step:
-    # codex warns when one layer defines hooks in both files, so use the one already in use
     config = root / _CODEX_CONFIG_TOML
     toml_data: dict[str, Any] = {}
     if config.exists():

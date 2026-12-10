@@ -120,10 +120,6 @@ def ran(project: Any, capsys: pytest.CaptureFixture[str]) -> Any:
     return project
 
 
-##
-# each input forces a real run
-
-
 @pytest.mark.rule("REUSE-001")
 def test_an_edited_tracked_file(ran: Any, capsys: Any) -> None:
     ran.write("src/pkg/mod.py", "def double(x):\n    return 2 * x\n")
@@ -343,10 +339,6 @@ def test_fresh_writes_nothing(ran: Any, capsys: Any) -> None:
     fresh(capsys, "--no-mutation")
     assert (ran.path / state.STATE_FILE).read_bytes() == before
     assert not (ran.path / "mutants").exists()
-
-
-##
-# what is left out keeps the verdict
 
 
 @pytest.mark.rule("REUSE-001")

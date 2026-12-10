@@ -89,7 +89,6 @@ def test_agent_gap_blocks_with_the_two_survivors_then_lets_an_unchanged_tree_sto
         (10, ["SHIP-003"]),
     ]
 
-    # the hook leaves no mutants/ behind, so the user's plain pytest doesn't collect it
     assert not (root / "mutants").exists()
 
     # the agent stops again without changing anything: the stored verdict matches, no run

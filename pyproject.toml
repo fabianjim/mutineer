@@ -36,7 +36,6 @@ path = "src/mutineer/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/mutineer"]
 
-# an allowlist, so nothing local or untracked ends up in the sdist
 [tool.hatch.build.targets.sdist]
 only-include = [
     "src",
@@ -49,7 +48,6 @@ only-include = [
     "LICENSE",
 ]
 
-# ---- Mutineer on itself (dogfooding) ----
 [tool.mutineer]
 rules_file = ".mutineer/rules.toml"
 test_paths = ["tests"]
@@ -57,12 +55,9 @@ max_rounds = 3
 
 [tool.mutmut]
 source_paths = ["src/mutineer"]
-# unit tests only: the e2e tests build fixture repos and run mutmut themselves
 pytest_add_cli_args_test_selection = ["tests/unit"]
-# unit tests read these from the project root; mutmut runs them from mutants/
 also_copy = [".mutineer", "docs/schema"]
 
-# ---- tooling ----
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "-ra"]
@@ -74,16 +69,13 @@ markers = [
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
-# read-only reference material; ruff also formats Python blocks inside Markdown
 extend-exclude = ["docs", ".agents"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
-# mutmut's method separator is U+01C1 (ǁ), which looks like a pipe on purpose
 allowed-confusables = ["ǁ"]
 
 [tool.ruff.lint.flake8-bugbear]
-# typer declares options as call defaults
 extend-immutable-calls = ["typer.Option", "typer.Argument"]
 
 [tool.mypy]

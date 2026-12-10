@@ -229,7 +229,7 @@ def test_details_show_each_name_once_for_both_results(
     ]
     out = engine._with_details(tmp_path, results, [_fn()])
     assert shown == [["shop.x_f__mutmut_1", "shop.x_f__mutmut_2"]]
-    assert out[0].mutated is None  # killed results get no details
+    assert out[0].mutated is None
     for r in out[1:]:
         assert (r.line, r.original, r.mutated) == (2, "return x + 1", "return x - 1")
 
@@ -283,7 +283,7 @@ def test_rule_first_results_only_rule_covered_functions_get_a_rule_result() -> N
         "shop.x_f__mutmut_2": 1,
         "shop.x_f__mutmut_1": _launch.EXIT_RULE_KILLED,
         "shop.x_g__mutmut_1": 1,
-        "shop.x_h__mutmut_1": 0,  # not requested
+        "shop.x_h__mutmut_1": 0,
     }
     out = rule_first_results(codes, [_fn(), _fn("shop.x_g")], [_fn()])
     assert [(r.name, r.run, r.status) for r in out] == [

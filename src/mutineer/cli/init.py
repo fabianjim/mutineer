@@ -39,7 +39,6 @@ NEXT_STEP = (
     "`mutineer rules accept`."
 )
 
-# each entry, with the spellings that already cover it
 _GITIGNORE_ENTRIES: dict[str, set[str]] = {
     "mutants/": {"mutants", "mutants/", "/mutants", "/mutants/"},
     ".mutineer/last-run.json": {

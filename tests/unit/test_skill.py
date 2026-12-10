@@ -50,7 +50,6 @@ def _commands(text: str) -> list[str]:
     for line in text.splitlines():
         if line.lstrip().startswith("```"):
             if fenced:
-                # join backslash continuations before splitting into commands
                 joined = "\n".join(block).replace("\\\n", " ")
                 found += [c.strip() for c in joined.splitlines()]
                 block = []

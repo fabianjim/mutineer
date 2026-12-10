@@ -16,10 +16,6 @@ def statuses(build: Any, *severities: str) -> str:
     return decide(findings, base="abc", head="WORKTREE").status
 
 
-##
-# status
-
-
 def test_status_follows_the_most_severe_finding(build: Any) -> None:
     assert statuses(build) == "pass"
     assert statuses(build, "warn") == "warn"
@@ -67,10 +63,6 @@ def test_baseline_failed_is_block_whatever_severity_it_arrives_with(build: Any) 
     assert verdict.findings[0].severity == Severity.BLOCK
 
 
-##
-# ids and order
-
-
 def test_findings_are_ordered_by_severity_then_check_and_numbered_per_check(
     build: Any,
 ) -> None:
@@ -109,10 +101,6 @@ def test_decide_replaces_producer_ids_and_keeps_scores(build: Any) -> None:
     )
     assert verdict.duration_s == 1.235
     assert (verdict.base, verdict.head, verdict.schema_version) == ("abc", "WORKTREE", "1")
-
-
-##
-# exit codes
 
 
 @pytest.mark.parametrize(

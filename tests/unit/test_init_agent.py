@@ -127,7 +127,6 @@ def test_unmergeable_config_is_left_unchanged_and_exits_4(repo, agent, content, 
     path.write_text(content)
     assert main(["init", "--agent", agent]) == 4
     assert path.read_text() == content
-    # the other files are still written
     assert (repo / SKILL_PATH[agent]).read_bytes() == SKILL
     assert (repo / ".mutineer/rules.toml").exists()
     captured = capsys.readouterr()
@@ -182,7 +181,6 @@ def test_codex_with_hooks_table_in_config_toml_appends_toml(repo, capsys):
     assert data["profiles"] == {"fast": {"model": "mini"}}
     assert not (repo / ".codex/hooks.json").exists()
     assert "Appended Mutineer's Stop hook to .codex/config.toml." in capsys.readouterr().out
-    # second run: no byte changes
     snapshot = _snapshot(repo)
     assert main(["init", "--agent", "codex"]) == 0
     assert _snapshot(repo) == snapshot
@@ -202,7 +200,7 @@ def test_codex_config_toml_without_hooks_uses_json(repo):
     "content",
     [
         "hooks = {}\n",  # an inline table can't take [[hooks.Stop]]
-        "[hooks]\nStop = [{ hooks = [] }]\n",  # nor a static array
+        "[hooks]\nStop = [{ hooks = [] }]\n",
         "not toml = = \n",
     ],
 )

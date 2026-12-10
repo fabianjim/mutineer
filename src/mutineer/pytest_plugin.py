@@ -79,7 +79,6 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         ids = _rule_ids(item)
         if ids:
             rule_map[item.nodeid] = ids
-    # record first: the map lists every rule test, whatever is deselected
     if record:
         config.stash[_rule_map_key] = rule_map
     if rule_only:

@@ -34,7 +34,6 @@ def load_rules(text: str) -> RulesFile:
     except tomllib.TOMLDecodeError as exc:
         raise RulesError(f"rules file is not valid TOML ({exc}); fix the syntax") from exc
     if "rules" in data:
-        # `RulesFile` accepts `rules` by field name (for Python and JSON); TOML must say [[rule]]
         raise RulesError("rules file: unknown key 'rules'; write each rule as a [[rule]] table")
     try:
         rules_file = RulesFile.model_validate(data)
@@ -79,9 +78,6 @@ def _rule_label(data: object, index: int, table: str = "rule") -> str:
     except (KeyError, IndexError, TypeError):
         return ""
     return f" ({rule_id})" if isinstance(rule_id, str) else ""
-
-
-# ---- compare ----
 
 
 def compare(
@@ -134,9 +130,6 @@ def _change_kind(old: Rule | None, new: Rule) -> str:
     if old.status != new.status:
         return "retired" if new.status == "retired" else "reactivated"
     return "modified"
-
-
-# ---- rule findings ----
 
 
 def rule_findings(rules: RulesFile, rule_map: RuleMap) -> list[Finding]:
@@ -211,8 +204,6 @@ def _marker_finding(
     )
 
 
-# ---- rule map ----
-
 _OUTPUT_TAIL = 60
 
 
@@ -254,8 +245,6 @@ def collect(root: Path) -> Collected:
             "-q",
             *pytest_sessions.ROOT_ARGS,
             *pytest_sessions.cache_args(Path(tmp) / "cache"),
-            # the entry-point name: loads the plugin even with PYTEST_DISABLE_PLUGIN_AUTOLOAD
-            # and is a no-op when it is already autoloaded
             "-p",
             "mutineer",
             f"--mutineer-rulemap={out_path}",
@@ -264,7 +253,6 @@ def collect(root: Path) -> Collected:
             *extra,
         ]
         proc = pytest_sessions.run(cmd, root)
-        # 5: nothing collected (or everything deselected); the map is still written
         if proc.returncode not in (0, 5):
             if _suite_is_broken(proc):
                 raise CollectionError(_collection_failure(proc), output=_output_tail(proc))
@@ -276,7 +264,6 @@ def collect(root: Path) -> Collected:
                 "the plugin with -p no:mutineer"
             )
         return Collected(
-            # bytes: json decodes them as UTF-8 itself, whatever the locale
             rule_map=_parse_rule_map(out_path.read_bytes()),
             node_ids=_parse_node_ids(ids_path.read_bytes()),
         )
@@ -299,7 +286,6 @@ def _mutmut_pytest_args(root: Path) -> tuple[list[str], list[str]]:
     table = _pyproject_mutmut(root)
     if table is None:
         table = _setup_cfg_mutmut(root)
-    # mutmut appends the deprecated `tests_dir` to the test selection
     selection = _str_list(table, "pytest_add_cli_args_test_selection") + _str_list(
         table, "tests_dir"
     )
@@ -378,7 +364,7 @@ def _collection_failure(proc: subprocess.CompletedProcess[str]) -> str:
 def _parse_rule_map(raw: bytes) -> RuleMap:
     try:
         data = json.loads(raw)
-    except ValueError as exc:  # JSONDecodeError, or UnicodeDecodeError for bytes not UTF-8
+    except ValueError as exc:
         raise RulesError(f"the rule map from pytest is not valid JSON ({exc})") from exc
     if not isinstance(data, dict) or not all(
         isinstance(ids, list) and all(isinstance(i, str) for i in ids) for ids in data.values()
@@ -390,7 +376,7 @@ def _parse_rule_map(raw: bytes) -> RuleMap:
 def _parse_node_ids(raw: bytes) -> list[str]:
     try:
         data = json.loads(raw)
-    except ValueError as exc:  # JSONDecodeError, or UnicodeDecodeError for bytes not UTF-8
+    except ValueError as exc:
         raise RulesError(f"the collected test list from pytest is not valid JSON ({exc})") from exc
     if not isinstance(data, list) or not all(isinstance(i, str) for i in data):
         raise RulesError("the collected test list from pytest has an unexpected shape")

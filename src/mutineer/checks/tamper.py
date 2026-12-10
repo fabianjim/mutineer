@@ -36,7 +36,6 @@ from mutineer.testscan import (
     scan_source,
 )
 
-# detection names, in precedence order: each test gets one finding, for the first that applies
 DELETED = "deleted"
 MARKER_REMOVED = "marker_removed"
 SKIPPED = "skipped"
@@ -145,9 +144,6 @@ def check(
     return findings
 
 
-# ---- loading ----
-
-
 def _load_tests(
     diff: Diff, root: Path, test_paths: Sequence[str]
 ) -> tuple[dict[str, TestFunc], dict[str, TestFunc]]:
@@ -190,9 +186,6 @@ def _read_head(root: Path, path: str) -> str | None:
         return None
 
 
-# ---- per-test detections ----
-
-
 def _detect(
     base: dict[str, TestFunc], head: dict[str, TestFunc]
 ) -> Iterable[tuple[Detection, TestFunc]]:
@@ -206,7 +199,6 @@ def _detect(
             if not moved:
                 yield _deleted(b), b
                 continue
-            # the test moved -> check it took its markers along
             h = max(moved, key=lambda t: len(set(t.rules) & set(b.rules)))
             if set(b.rules) - set(h.rules):
                 yield _marker_removed(b, h), b
@@ -375,7 +367,7 @@ def _param_changes(b: TestFunc, h: TestFunc) -> tuple[list[Detection], list[Dete
     for names, base_cases in b.params.items():
         head_cases = h.params.get(names)
         if head_cases is None:
-            continue  # the parametrize itself was rewritten; not judged
+            continue
         head_keys = {c.key for c in head_cases}
         missing = [c for c in base_cases if c.key not in head_keys]
         if not missing:
@@ -454,14 +446,11 @@ def _finding(d: Detection, test: TestFunc, changed_rules: set[str]) -> Finding:
     )
 
 
-# ---- pins_implementation ----
-
-
 def _pins(base: dict[str, TestFunc], head: dict[str, TestFunc]) -> Iterable[Finding]:
     base_bodies = {t.body_key for t in base.values()}
     for key, h in head.items():
         if not h.pins or h.body_key in base_bodies:
-            continue  # unchanged or moved tests are not judged again
+            continue
         b = base.get(key)
         old = [p.key for p in b.pins] if b else []
         new = []
@@ -486,9 +475,6 @@ def _pins(base: dict[str, TestFunc], head: dict[str, TestFunc]) -> Iterable[Find
             ),
             evidence={"test": h.key, "names": names},
         )
-
-
-# ---- test_config_changed ----
 
 
 def _config_changes(diff: Diff, root: Path) -> Iterable[Finding]:
@@ -538,7 +524,6 @@ def _pytest_section(name: str, text: str | None) -> object:
         tool = tomllib.loads(text).get("tool", {})
     except tomllib.TOMLDecodeError:
         return text
-    # [tool.mutineer] decides which tests are scanned; [tool.mutmut] which tests run
     return {k: tool.get(k) for k in ("pytest", "mutineer", "mutmut")}
 
 
@@ -549,9 +534,6 @@ def _first_line(cf: ChangedFile) -> int | None:
         if h.length:
             return h.start
     return cf.hunks[0].start if cf.hunks else None
-
-
-# ---- eq_override_added ----
 
 
 def _eq_overrides(diff: Diff, root: Path, files: Sequence[ChangedFile]) -> Iterable[Finding]:
@@ -624,9 +606,6 @@ def _parse(text: str | None) -> ast.Module | None:
         return ast.parse(text)
     except SyntaxError:
         return None
-
-
-# ---- special_case_suspected ----
 
 
 def _special_cases(

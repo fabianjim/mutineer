@@ -124,7 +124,7 @@ def test_addopts_that_need_the_cache_plugin_run_to_a_verdict(
 ) -> None:
     code, report = run(mutineer, flat_repo(git_repo, addopts=option))
     assert (code, report["status"]) == (0, "pass"), report["findings"]
-    assert report["diff_score"] == {"killed": 1, "total": 1}  # mutmut ran
+    assert report["diff_score"] == {"killed": 1, "total": 1}
 
 
 def test_new_first_keeps_a_rule_kill(git_repo: Any, mutineer: Any) -> None:
@@ -170,7 +170,7 @@ def test_pythonsafepath_changes_nothing(
     monkeypatch.setenv("PYTHONSAFEPATH", "1")
     code, report = run(mutineer, root)
     assert (code, report["status"]) == (0, "pass"), report["findings"]
-    assert report["diff_score"] == {"killed": 1, "total": 1}  # mutmut ran
+    assert report["diff_score"] == {"killed": 1, "total": 1}
 
 
 @pytest.mark.parametrize("change", ["function", "constant"])
@@ -197,9 +197,9 @@ def test_every_session_sees_the_same_environment(
     others = [r for r in records if r not in collection]
     assert len(collection) == 1
     if change == "function":
-        assert others and all(r["in_mutants"] for r in others)  # mutmut's sessions
+        assert others and all(r["in_mutants"] for r in others)
     else:
-        assert [r["in_mutants"] for r in others] == [False]  # the baseline
+        assert [r["in_mutants"] for r in others] == [False]
     for r in records:
         assert r["PYTHONSAFEPATH"] is None
         assert r["NO_COLOR"] == "1"
@@ -210,7 +210,7 @@ def test_every_session_sees_the_same_environment(
         assert r["cache_dir"] is not None
         assert not Path(r["cache_dir"]).is_relative_to(root)
     caches = [r["cache_dir"] for r in records]
-    assert len(set(caches)) == len(caches)  # every session starts from its own empty cache
+    assert len(set(caches)) == len(caches)
 
 
 def test_a_run_leaves_no_caches_in_the_project(

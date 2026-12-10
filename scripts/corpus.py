@@ -49,7 +49,6 @@ from oracles import CORPUS_ORACLES, ORACLES, Call, check, git_status  # noqa: E4
 PYTHON = "3.14"
 RUN_TIMEOUT_S = 900
 ERROR_LINE = re.compile(r"^.*(?:ERROR|Error|crashed|not found).*$", re.MULTILINE)
-# a fixed identity, and no user or system git config (signing, hooks) for the corpus's commits
 GIT_ENV = dict(
     os.environ,
     GIT_CONFIG_GLOBAL=os.devnull,
@@ -86,7 +85,6 @@ REPOS: tuple[Repo, ...] = (
         commit="3c577d7650508d52aa2982e930b0e744c343082f",
         install=("-e", ".[tests]"),
         setup=(("bash", "scripts/generate-translation-binaries.sh"),),
-        # small: upstream e46732e (metric()), medium: ffdf407 (lists.py), cherry-picked with -n
         changes=("small", "medium"),
         commit_changes=False,
     ),
@@ -191,9 +189,6 @@ def _select(cases: list[str]) -> list[tuple[Repo, tuple[str, ...]]]:
     ]
 
 
-# ---- build ----
-
-
 def _build(repo: Repo, workdir: Path, *, rebuild: bool) -> tuple[Path, str]:
     """The repo's root and its venv's python, built unless a build with the same inputs exists."""
     root = workdir / "repos" / repo.name
@@ -219,7 +214,6 @@ def _build(repo: Repo, workdir: Path, *, rebuild: bool) -> tuple[Path, str]:
     _git(root, "apply", "--index", "--whitespace=nowarn", str(DATA / repo.name / "base.diff"))
     _git(root, "commit", "-q", "--no-verify", "-m", "adopt mutineer")
 
-    # hatch-vcs (humanize) reads the version from git, which a shallow clone may not give
     env = dict(os.environ, SETUPTOOLS_SCM_PRETEND_VERSION=repo.tag or "0.0.0")
     env.pop("VIRTUAL_ENV", None)
     _cmd(["uv", "venv", "-q", "--python", PYTHON, str(venv)], root, env)
@@ -236,7 +230,6 @@ def _build_key(repo: Repo) -> str:
     h = hashlib.sha256(repr((repo, PYTHON)).encode())
     for path in sorted((DATA / repo.name).glob("*.diff")):
         h.update(path.name.encode() + path.read_bytes())
-    # a new runtime dependency of Mutineer needs a new install
     h.update((CHECKOUT / "pyproject.toml").read_bytes())
     return h.hexdigest()
 
@@ -272,9 +265,6 @@ def _cmd(argv: list[str], cwd: Path, env: dict[str, str]) -> str:
             f"{(proc.stdout + proc.stderr).strip()}"
         )
     return proc.stdout
-
-
-# ---- run ----
 
 
 def _run_case(repo: Repo, change: str, root: Path, python: str, workdir: Path) -> Result:

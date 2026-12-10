@@ -17,9 +17,6 @@ SHIP = Rule(id="SHIP-003", statement="Orders of $50 or more ship free", seam="sh
 TAX = Rule(id="TAX-001", statement="Tax is 20%")
 
 
-# ---- compare ----
-
-
 @pytest.mark.rule("RULES-001")
 def test_deleting_a_rule_id_is_an_error_naming_the_fix():
     with pytest.raises(RulesError, match="retire SHIP-003 instead of deleting it"):
@@ -81,9 +78,6 @@ def test_reactivating_a_retired_rule_is_reported():
     retired = SHIP.model_copy(update={"status": "retired"})
     [finding] = compare(_rules(retired), _rules(SHIP))
     assert finding.evidence["change"] == "reactivated"
-
-
-# ---- rule_findings ----
 
 
 def test_every_rule_guarded_gives_no_findings():

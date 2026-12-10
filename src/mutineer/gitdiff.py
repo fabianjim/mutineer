@@ -20,7 +20,6 @@ from mutineer.models import ChangedFile, Diff, Hunk, Rule
 
 HEAD_WORKTREE = "WORKTREE"
 
-# paths Mutineer itself writes; never part of the change being judged
 _OWN_OUTPUT_DIRS = ("mutants/",)
 _OWN_OUTPUT_FILES = (".mutineer/last-run.json",)
 
@@ -126,9 +125,6 @@ def repository_changes(
     return top, sorted(changes.items())
 
 
-# ---- internals ----
-
-
 def _tracked_changes(root: Path, sha: str) -> list[ChangedFile]:
     common = ("--relative", "-M", "--no-ext-diff", "--no-textconv", "--ignore-submodules")
     names = _git(root, "diff", "--name-status", "-z", *common, sha, "--").stdout
@@ -187,7 +183,6 @@ def _parse_hunks(lines: list[str]) -> list[Hunk]:
         start = int(m.group(1))
         length = 1 if m.group(2) is None else int(m.group(2))
         if length == 0:
-            # pure deletion: git reports the line before the deletion point
             hunks.append(Hunk(start=start + 1, length=0))
         else:
             hunks.append(Hunk(start=start, length=length))

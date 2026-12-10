@@ -100,10 +100,6 @@ def _open(mutated: str = MUTATED) -> Dispute:
     )
 
 
-##
-# dispute
-
-
 def test_without_a_last_run_it_says_to_run_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
@@ -162,10 +158,6 @@ def test_a_rejected_dispute_cant_be_filed_again(last_run: Path, capsys: Any) -> 
     err = capsys.readouterr().err
     assert "rejected" in err and "Callers log it" in err and "write a test" in err
     assert load_disputes(last_run).disputes == [rejected]
-
-
-##
-# resolve
 
 
 @pytest.fixture
@@ -235,10 +227,6 @@ def test_an_unknown_id_changes_nothing(disputed: Path, unknown: str, capsys: Any
 def test_a_dispute_no_longer_in_the_file_is_refused(last_run: Path) -> None:
     save_disputes(last_run, DisputesFile(disputes=[_open(OTHER_MUTATED)]))
     assert resolve("mutation-0004", "--confirm", "--yes") == 4
-
-
-##
-# the file
 
 
 def test_a_missing_file_is_empty(tmp_path: Path) -> None:

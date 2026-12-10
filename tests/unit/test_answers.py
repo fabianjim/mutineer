@@ -44,10 +44,6 @@ qualname = "loyalty_points"
 """
 
 
-##
-# the file
-
-
 def test_a_missing_file_is_empty(tmp_path: Path) -> None:
     assert load_answers(tmp_path) == AnswersFile()
     assert load_ledger(tmp_path) == Ledger()
@@ -96,10 +92,6 @@ def test_append_to_a_file_without_a_final_newline(tmp_path: Path) -> None:
     (tmp_path / ANSWERS_FILE).write_text("version = 1  # no newline")
     append_answer(tmp_path, QUOTE)
     assert load_answers(tmp_path).answers == [QUOTE]
-
-
-##
-# answer_added
 
 
 def test_an_added_answer_is_reported_once() -> None:

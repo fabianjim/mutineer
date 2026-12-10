@@ -50,10 +50,6 @@ def run_triage(build: Any, rules: RulesFile, ledger: Ledger | None) -> Any:
     return triage(survivor_run(build), build.rule_map, rules, ledger=ledger)
 
 
-##
-# the table
-
-
 def test_no_dispute_is_a_survivor_rule(build: Any, ship_rules: RulesFile) -> None:
     result = run_triage(build, ship_rules, disputes())
     (f,) = result.findings
@@ -163,10 +159,6 @@ def test_disputed_findings_follow_the_survivors_by_location(
     assert got == [("survivor_rule", 10), ("mutant_disputed", 8), ("mutant_disputed", 12)]
 
 
-##
-# the verdict
-
-
 def test_an_open_dispute_warns(build: Any, ship_rules: RulesFile) -> None:
     result = run_triage(build, ship_rules, disputes(dispute(build)))
     assert decide(result.findings, base="b", head="h").status == "warn"
@@ -175,10 +167,6 @@ def test_an_open_dispute_warns(build: Any, ship_rules: RulesFile) -> None:
 def test_a_confirmed_dispute_passes(build: Any, ship_rules: RulesFile) -> None:
     result = run_triage(build, ship_rules, disputes(dispute(build, "confirmed")))
     assert decide(result.findings, base="b", head="h").status == "pass"
-
-
-##
-# dispute_confirmed
 
 
 def test_a_newly_confirmed_dispute_is_reported_once(build: Any) -> None:
@@ -210,10 +198,6 @@ def test_a_dispute_open_at_the_base_and_confirmed_now_is_reported(build: Any) ->
     confirmed_base = base.replace('"open"', '"confirmed"').format(build.quote)
     assert dispute_findings(confirmed_base, head) == []
     assert len(dispute_findings("not toml [", head)) == 1
-
-
-##
-# the human reports
 
 
 def report_findings(build: Any, ship_rules: RulesFile, status: str) -> Any:

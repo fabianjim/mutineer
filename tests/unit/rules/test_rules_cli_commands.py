@@ -8,8 +8,6 @@ from mutineer.cli import main
 from mutineer.cli.init import RULES_TEMPLATE
 from mutineer.rules import load_rules
 
-# ---- rules check ----
-
 
 def test_rules_check_on_fixture_lists_ship_003_and_its_two_tests(shop_clone, monkeypatch, capsys):
     monkeypatch.chdir(shop_clone("main"))
@@ -95,9 +93,6 @@ def test_rules_check_outside_git_still_checks_without_a_base(tmp_path, monkeypat
 def test_rules_check_with_unknown_base_exits_4(shop_clone, monkeypatch):
     monkeypatch.chdir(shop_clone("main"))
     assert main(["rules", "check", "--base", "no-such-branch"]) == 4
-
-
-# ---- init ----
 
 
 def test_init_writes_a_valid_template_and_gitignore_entries(tmp_path, monkeypatch):

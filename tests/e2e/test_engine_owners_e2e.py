@@ -100,7 +100,7 @@ def test_a_base_constructor_reached_only_through_the_seam_is_not_rule_covered(
 
     assert not run.baseline_failed
     assert {f.mutmut_name for f in run.functions} == {ITEM_INIT, CARD_INIT, REDEEM, FEE}
-    assert RULE_TEST in run.tests_by_function[ITEM_INIT]  # it runs it, but doesn't own it
+    assert RULE_TEST in run.tests_by_function[ITEM_INIT]
     owned = {RULE_TEST: ["GIFT-001"]}
     assert run.rule_owners == {CARD_INIT: owned, REDEEM: owned, FEE: owned}
     assert rule_functions(run) == {CARD_INIT, REDEEM, FEE}

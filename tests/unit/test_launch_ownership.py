@@ -85,7 +85,6 @@ def record(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, str]], Record
         recorder = Recorder(_launch._Ownership(seams))
 
         def original(name: str, caller: str | None = None) -> None:
-            # when Mutineer mutation-tests itself, the recorder's own functions hit too
             if not name.startswith("mutineer."):
                 recorder.hits += 1
 
@@ -151,8 +150,6 @@ def helper(v):
 """
 
 
-# ---- function seams ----
-
 API = """
 from . import fields
 
@@ -213,9 +210,6 @@ def test_a_seam_in_a_mutated_file_owns_itself_and_its_callees(
     assert rec.owned(project.name("inner", "inner"), "t.py::direct") == []
 
 
-# ---- class seams ----
-
-
 def test_a_class_seam_owns_its_methods_and_inherited_ones(project: Project, record: Any) -> None:
     project.write("fields", FIELDS)
     fields = project.load("fields")
@@ -225,7 +219,7 @@ def test_a_class_seam_owns_its_methods_and_inherited_ones(project: Project, reco
     rec.test(["ENUM"], lambda: enum.deserialize(1))
     rec.test(["ENUM"], lambda: field.deserialize(1), test="t.py::field")
 
-    assert rec.owned(project.name("fields", "Field.deserialize")) == ["ENUM"]  # inherited
+    assert rec.owned(project.name("fields", "Field.deserialize")) == ["ENUM"]
     assert rec.owned(project.name("fields", "Enum._deserialize")) == ["ENUM"]
     assert rec.owned(project.name("fields", "Field.deserialize"), "t.py::field") == []
     assert rec.owned(project.name("fields", "Field._deserialize"), "t.py::field") == []
@@ -333,9 +327,6 @@ def test_a_property_seam_resolves_to_its_accessors(project: Project, record: Any
     assert rec.owned(project.name("fields", "helper"), "t.py::other") == []
 
 
-# ---- seams that don't resolve, and hits outside tests ----
-
-
 def test_an_unresolved_seam_falls_back_and_is_reported(project: Project, record: Any) -> None:
     project.write("fields", FIELDS + "\nLIMIT = 3\n")
     fields = project.load("fields")
@@ -344,7 +335,7 @@ def test_an_unresolved_seam_falls_back_and_is_reported(project: Project, record:
     rec.test(["VAR", "GONE", "PLAIN"], lambda: fields.helper(1))
 
     helper = project.name("fields", "helper")
-    assert rec.owned(helper) == []  # nothing is owned through a seam
+    assert rec.owned(helper) == []
     payload = rec.ownership.payload()
     assert payload["seams"]["VAR"] == {
         "reason": f"{project.seam('fields.LIMIT')} is a int, not a function, method, "
@@ -353,7 +344,6 @@ def test_an_unresolved_seam_falls_back_and_is_reported(project: Project, record:
     }
     assert payload["seams"]["GONE"]["final"] is True
     merged = _launch._merge_owners(rec.ownership.seams, [payload], {helper: {"t.py::t"}})
-    # unresolved and seamless rules own every function their tests cover, as before
     assert merged["owners"] == {helper: {"t.py::t": ["GONE", "PLAIN", "VAR"]}}
     assert set(merged["unresolved"]) == {"VAR", "GONE"}
 
@@ -366,7 +356,7 @@ def test_a_module_never_imported_owns_nothing_and_is_retried(project: Project, r
 
     rec.test(["R"], lambda: fields.helper(1), test="t.py::before")
     assert rec.ownership.state["R"].kind == "pending"
-    api = project.load("api")  # the module is imported only now
+    api = project.load("api")
     rec.test(["R"], lambda: api.load(1), test="t.py::after")
 
     helper = project.name("fields", "helper")
@@ -414,13 +404,11 @@ def test_an_import_time_hit_owns_nothing(project: Project, record: Any) -> None:
     rec = record({"R": project.seam("api.load")})
     project.write("boot", "from . import api\n\nVALUE = api.load(1)\n", mutated=False)
 
-    project.load("boot")  # no current test
+    project.load("boot")
 
     assert rec.hits == 1
     assert rec.ownership.owners == {}
 
-
-# ---- generators and cost ----
 
 GEN = """
 from . import fields
@@ -498,14 +486,12 @@ def test_a_hot_recursive_function_walks_a_bounded_number_of_frames(
 
     def body() -> None:
         for _ in range(1000):
-            rec_mod.count(99)  # 100 hits each
+            rec_mod.count(99)
 
     rec.test(["ENUM"], lambda: deep.deep(200, body))
 
     assert rec.hits == 100_000
     assert rec.owned(project.name("rec", "count")) == []
-    # about 4 per hit (trampoline, wrapper, caller, a cached frame); the deep stack is
-    # walked again only when the cache starts over
     assert rec.ownership.frames_walked / rec.hits < 6
 
 
@@ -521,9 +507,6 @@ def test_owned_hits_exit_early(project: Project, record: Any) -> None:
 
     assert rec.owned(project.name("rec", "count")) == ["R"]
     assert rec.ownership.frames_walked < 20  # only the first of the 51 hits walked
-
-
-# ---- launcher arguments ----
 
 
 def test_the_owners_argument_is_stripped() -> None:
@@ -543,8 +526,6 @@ def test_a_bad_owners_argument_is_a_usage_error(value: str) -> None:
 
 
 def test_the_recorder_never_records_its_own_hits() -> None:
-    # when Mutineer mutation-tests this module, the recorder's own code is trampolined:
-    # recording a hit makes another hit, which must get mutmut's recording only
     recorded: list[str] = []
     owned: list[str] = []
 

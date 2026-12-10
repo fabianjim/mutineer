@@ -125,7 +125,7 @@ def test_a_confirmed_dispute_leaves_only_the_testable_survivor_to_the_agent(
 
     shop_copy.write("tests/test_threshold.py", MARKED_THRESHOLD_TEST)
     code, report = mutineer(root, "recheck")
-    assert (report["status"], code) == ("warn", 0)  # the open dispute still warns
+    assert (report["status"], code) == ("warn", 0)
     assert of_kind(report, "survivor_rule") == []
     assert score(report, "rule_score") == (4, 7)
     assert [f for f in report["findings"] if f["severity"] == "block"] == []
@@ -136,7 +136,7 @@ def test_a_confirmed_dispute_leaves_only_the_testable_survivor_to_the_agent(
     assert (agent["status"], code) == ("warn", 0)
     assert (agent["findings"], agent["next_command"]) == ([], None)
     assert AgentReport.model_validate(agent).schema_version == agent["schema_version"]
-    assert len(rerun_names) == 3  # nothing left to rerun
+    assert len(rerun_names) == 3
 
     # 3. a human confirms the dispute: the change passes, and the answer is shown once
     (disputed,) = of_kind(last_run(root)["verdict"], "mutant_disputed")
@@ -154,7 +154,7 @@ def test_a_confirmed_dispute_leaves_only_the_testable_survivor_to_the_agent(
     assert confirmed["severity"] == "info"
     assert confirmed["evidence"]["mutated"] == EQUIVALENT
     assert of_kind(report, "survivor_rule") == []
-    assert score(report, "rule_score") == (4, 6)  # a confirmed equivalent counts in no score
+    assert score(report, "rule_score") == (4, 6)
 
     text = mutineer(root, "recheck", fmt="terminal", to_stdout=True)[1]
     head, _, group = text.partition("Already answered (1)")

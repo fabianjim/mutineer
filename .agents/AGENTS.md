@@ -148,7 +148,8 @@ for them:
 - Data contracts in `src/mutineer/models.py` and `errors.py` change only additively (new
   optional fields, new enum members, new models). Say so in your result.
 - If you change one of the invariants under "How Mutineer works", update it here in the same
-  change. Don't add other docs; they go stale.
+  change. Don't add other docs; they go stale. The exception is an ADR in `docs/adr/` for a
+  decision the code can't show.
 - Test promised behaviour through public entry points. Don't assert on private names or
   mock call arguments unless the test is about that internal detail.
 - Fix bugs test-first: a test that reproduces the bug and fails before your change.
@@ -174,8 +175,12 @@ for them:
   checks every session. Subprocesses use `sys.executable`.
 - Experiments go in a temporary directory or a fixture copy, never in this repo's tracked
   files.
-- Comments: `#` comments are lowercase with no trailing period. Docstrings can be normal
-  sentences.
+- No `#` comments in Python (`docs/adr/0001-no-code-comments.md`); tool directives
+  (`# type: ignore[...]`, `# noqa`, `# pragma: ...`) are the exception. A decision the code
+  can't show goes in an ADR; a hack is fixed or raised as an issue, never excused in a
+  comment. `scripts/check_comments.py` ratchets the comments left in
+  `scripts/comment_baseline.json`: never raise a count, and after deleting comments run it
+  with `--update`. Docstrings can be normal sentences.
 - Don't commit, branch or open PRs; the human does that.
 - Commit messages and PR titles follow Conventional Commits: `type(scope): subject`, with
   type `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `build`, `ci` or `chore`,
@@ -188,6 +193,7 @@ uv run ruff check
 uv run ruff format --check
 uv run mypy src
 uv run python scripts/export_schema.py --check
+uv run python scripts/check_comments.py --check
 uv run pytest -m "not slow"
 uv run pytest -m slow            # if you touched the engine, the CLI or e2e tests
 uv run mutineer run --no-mutation

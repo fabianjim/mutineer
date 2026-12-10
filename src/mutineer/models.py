@@ -42,8 +42,6 @@ class Location(_Model):
     end_line: int | None = None
 
 
-# ---- rules ----
-
 RULE_ID_PATTERN = r"^[A-Z][A-Z0-9]*-[0-9]{3,}$"
 
 
@@ -146,9 +144,6 @@ class DisputesFile(_Model, extra="forbid", populate_by_name=True):
     """TOML ``[[dispute]]`` tables."""
 
 
-# ---- diff ----
-
-
 class Hunk(_Model):
     start: int
     """Head-side first line, 1-based (from ``git diff -U0``).
@@ -177,9 +172,6 @@ class Diff(_Model):
     files: list[ChangedFile]
     rules_file_changed_ids: list[str] = []
     """Ids whose ``[[rule]]`` entry differs between base and head."""
-
-
-# ---- engine ----
 
 
 class MutantStatus(StrEnum):
@@ -250,9 +242,6 @@ class EngineRun(_Model):
     duration_s: float
 
 
-# ---- output ----
-
-
 class Finding(_Model):
     id: str = ""
     """Assigned by ``verdict.decide``: ``"<check>-<nnnn>"``. Producers leave it empty."""
@@ -295,9 +284,6 @@ def verdict_json_schema() -> dict[str, Any]:
     schema = Verdict.model_json_schema(mode="serialization")
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
     return schema
-
-
-# ---- agent payload ----
 
 
 class AgentFinding(_Model):

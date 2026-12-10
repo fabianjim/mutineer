@@ -152,10 +152,6 @@ def agent_json(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     return json.loads(capsys.readouterr().out)  # type: ignore[no-any-return]
 
 
-##
-# run
-
-
 def test_run_saves_state_for_recheck(project: Any, engine: FakeEngine, capsys: Any) -> None:
     assert main(["run", "--format", "agent"]) == 0
     out = agent_json(capsys)
@@ -198,10 +194,6 @@ def test_deleting_a_rule_stops_the_run(project: Any, engine: FakeEngine, capsys:
     assert engine.runs == 0
 
 
-##
-# recheck
-
-
 def test_recheck_without_a_run(project: Any, engine: FakeEngine, capsys: Any) -> None:
     assert main(["recheck"]) == 4
     assert "run `mutineer run` first" in capsys.readouterr().err
@@ -216,7 +208,7 @@ def test_recheck_reruns_survivors_and_keeps_the_denominator(
     out = agent_json(capsys)
     assert engine.reruns == [[f"{FN}__mutmut_1", f"{FN}__mutmut_2"]]
     assert out["rule_score"] == {"killed": 2, "total": 3}
-    assert out["diff_score"] == {"killed": 1, "total": 3}  # the all pass is kept
+    assert out["diff_score"] == {"killed": 1, "total": 3}
     assert [f["evidence"]["mutant"] for f in out["findings"]] == [f"{FN}__mutmut_2"]
     saved = state.load(project.path)
     assert saved is not None
@@ -285,10 +277,6 @@ def test_merge_keeps_the_stored_rule_owners() -> None:
     assert recheck_cmd.merge_rerun(stored, rerun).rule_owners == owners
 
 
-##
-# a test suite pytest can't collect
-
-
 BROKEN_TEST = "def test_broken(:\n    pass\n"
 
 
@@ -339,10 +327,6 @@ def test_recheck_with_an_uncollectable_suite_keeps_the_survivors(
     (project.path / "tests/test_broken.py").unlink()
     assert main(["recheck", "--format", "agent"]) == 0
     assert engine.reruns == [[f"{FN}__mutmut_1", f"{FN}__mutmut_2"]]
-
-
-##
-# answers
 
 
 ANSWER = """\
@@ -491,10 +475,6 @@ def test_a_weakened_rule_test_under_a_configured_test_path_blocks(
     assert [f["location"]["file"] for f in blocks] == ["spec/test_spec.py"]
 
 
-##
-# disputes
-
-
 def _dispute(n: int, status: str = "open") -> str:
     response = '\nresponse = "it matters"' if status == "rejected" else ""
     return (
@@ -588,10 +568,6 @@ def test_dispute_confirmed_is_reported_once(project: Any, engine: FakeEngine, ca
     assert "dispute_confirmed" not in _kinds(json.loads(capsys.readouterr().out))
 
 
-##
-# mutants/ is gone when a command finishes, so the user's plain pytest doesn't collect it
-
-
 def _plant_mutants(root: Path) -> None:
     """What mutmut leaves: a copy of the project's tests under ``mutants/``."""
     (root / "mutants" / "tests").mkdir(parents=True, exist_ok=True)
@@ -674,7 +650,7 @@ def test_a_reused_verdict_removes_a_leftover_mutants(
     _plant_mutants(project.path)
     assert main(["run", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == first["status"]
-    assert engine.runs == 1  # the second run reused the stored verdict
+    assert engine.runs == 1
     assert not (project.path / "mutants").exists()
 
 
@@ -689,7 +665,7 @@ def test_a_recheck_that_stops_early_removes_a_leftover_mutants(
     project: Any, engine: FakeEngine
 ) -> None:
     _plant_mutants(project.path)
-    assert main(["recheck"]) == 4  # no stored run
+    assert main(["recheck"]) == 4
     assert not (project.path / "mutants").exists()
 
 
@@ -715,10 +691,6 @@ def test_run_removes_a_plain_file_named_mutants(project: Any, engine: FakeEngine
     (project.path / "mutants").write_text("not a directory\n")
     assert main(["run", "--no-mutation", "--format", "json"]) == 0
     assert not (project.path / "mutants").exists()
-
-
-##
-# what judge hands on and reports
 
 
 class RecordingEngine(FakeEngine):

@@ -37,9 +37,6 @@ def _kinds(findings):
     return [f.kind for f in findings]
 
 
-# ---- test_config_changed ----
-
-
 @pytest.mark.parametrize(
     "path",
     ["tests/conftest.py", "conftest.py", "pytest.ini", "tox.ini", "tests/unit/conftest.py"],
@@ -104,9 +101,6 @@ def test_pyproject_only_test_sections(tamper_repo, head, flagged):
     )
 
 
-# ---- eq_override_added ----
-
-
 def test_new_eq_warns(tamper_repo):
     tamper_repo.base({SRC: PRICING})
     head = PRICING.replace(
@@ -147,9 +141,6 @@ def test_eq_in_test_code_is_not_source(tamper_repo):
     tamper_repo.base({TEST: PRICING_TEST})
     head = PRICING_TEST + "\n\nclass Fake:\n    def __eq__(self, o):\n        return True\n"
     assert tamper_repo.head({TEST: head}) == []
-
-
-# ---- special_case_suspected ----
 
 
 SPECIAL_CASED = PRICING.replace(
@@ -254,9 +245,6 @@ def test_negative_number_and_membership_literals(tamper_repo):
     )
     findings = tamper_repo.head({SRC: head})
     assert sorted(f.evidence["literal"] for f in findings) == ["-42", "77"]
-
-
-# ---- pins_implementation ----
 
 
 @pytest.mark.parametrize(

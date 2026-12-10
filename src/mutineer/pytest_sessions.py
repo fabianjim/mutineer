@@ -73,6 +73,5 @@ def run(cmd: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         env=environment(),
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        # errors= alone makes the output text
         errors="replace",
     )

@@ -59,9 +59,6 @@ _HEADER = """\
 """
 
 
-# ---- the file ----
-
-
 def load_proposals(root: Path) -> ProposalsFile:
     """The proposals file, or an empty one when it is missing. Raises ``RulesError``."""
     path = root / PROPOSALS_FILE
@@ -117,12 +114,7 @@ def _render(proposals: ProposalsFile) -> str:
 
 def toml_str(value: str) -> str:
     """``value`` as a TOML basic string."""
-    # JSON escapes quotes, backslashes and C0 controls the way TOML does; TOML also
-    # forbids a raw DEL
     return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-# ---- ids ----
 
 
 def strip_params(node_id: str) -> str:
@@ -150,9 +142,6 @@ def _duplicates(ids: Iterable[str]) -> list[str]:
 
 def _marker_ids(collected: Collected) -> set[str]:
     return {rule_id for ids in collected.rule_map.values() for rule_id in ids}
-
-
-# ---- validation ----
 
 
 def validate(
@@ -257,9 +246,6 @@ class _Scanner:
             except (OSError, UnicodeDecodeError, SyntaxError):
                 self._cache[file] = None
         return self._cache[file]
-
-
-# ---- proposing ----
 
 
 @dataclass(frozen=True)
@@ -371,8 +357,6 @@ def remove_proposals(existing: ProposalsFile, ids: Sequence[str]) -> ProposalsFi
     return ProposalsFile(proposals=[p for p in existing.proposals if p.id not in drop])
 
 
-# ---- answers ----
-
 _ANSWERS_HEADER = """\
 # Human answers to Mutineer's questions, written with `mutineer rules dismiss`.
 # Each [[answer]] stops one question from being asked again. Delete an entry to ask it
@@ -480,8 +464,6 @@ def answer_findings(base_text: str | None, head: AnswersFile) -> list[Finding]:
         )
     return findings
 
-
-# ---- disputes ----
 
 _DISPUTES_HEADER = """\
 # Surviving mutants an agent disputed with `mutineer dispute`, and the human's response
@@ -599,9 +581,6 @@ def dispute_findings(base_text: str | None, head: DisputesFile) -> list[Finding]
             )
         )
     return findings
-
-
-# ---- the ledger ----
 
 
 @dataclass(frozen=True)

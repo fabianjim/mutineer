@@ -14,7 +14,6 @@ from mutineer.errors import MutineerError
 FRESH_EXIT = 0
 STALE_EXIT = 1
 
-# one line per paragraph, so the help wraps to the terminal
 HELP = "\n\n".join(
     [
         "Exit 0 and print `fresh` when `run` with these options would reuse the last verdict; "

@@ -130,7 +130,6 @@ def exit_codes(root: Path, function: str) -> set[Any]:
 
 def test_the_owners_file_is_the_same_in_every_isolation_mode(tmp_path: Path) -> None:
     files = {}
-    # one chunk and several, under each isolation
     for isolation, children in [("fork", 1), ("fork", 4), ("forkserver", 1), ("forkserver", 4)]:
         root = tmp_path / f"{isolation}-{children}"
         make_project(root, isolation)
@@ -154,7 +153,7 @@ def test_rechecks_rule_pass_records_the_same_ownership(tmp_path: Path, isolation
     proc = run_launcher(root, 2, ["-p", "mutineer", "--mutineer-rule-only"])
     assert proc.returncode == 0, proc.stdout + proc.stderr
     owners = json.loads((root / "mutants" / _launch.OWNERS_FILE).read_text())
-    assert owners == EXPECTED  # test_impl isn't collected, and owned nothing anyway
+    assert owners == EXPECTED
     assert exit_codes(root, "xǁEnumǁdeserialize") == {_launch.EXIT_RULE_KILLED}
 
 

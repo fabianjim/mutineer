@@ -101,7 +101,6 @@ def test_ids_that_change_between_imports_stop_the_agent(git_repo: Any, mutineer:
     root = pkg_repo(git_repo, STALE_IDS_TESTS)
     code, report = mutineer(root, "run", fmt="agent")
     assert code == 2
-    # the launcher's own line names the cause and the test
     assert_told_to_stop(
         report, "parametrize ids change between collections: tests/test_m.py::test_f"
     )

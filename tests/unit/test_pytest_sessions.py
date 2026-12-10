@@ -48,7 +48,7 @@ def test_run_gives_the_shared_environment_stdin_and_decoding(
 
     assert proc.returncode == 0, proc.stderr
     first, last = proc.stdout.splitlines()
-    assert first == "bad � byte"  # replaced, not a UnicodeDecodeError
+    assert first == "bad � byte"
     assert json.loads(last) == {
         "PYTHONSAFEPATH": None,
         "PYTHONDONTWRITEBYTECODE": "1",

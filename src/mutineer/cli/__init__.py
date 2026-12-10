@@ -65,7 +65,6 @@ def main(argv: list[str] | None = None) -> int:
         typer.echo("Aborted.", err=True)
         return USAGE_ERROR_EXIT
     except TyperException as exc:
-        # click's UsageError, BadParameter, NoSuchOption, ... (vendored inside typer)
         show = getattr(exc, "show", None)
         if callable(show):
             show()

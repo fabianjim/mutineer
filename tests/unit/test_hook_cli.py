@@ -203,10 +203,6 @@ def blocked_report(answer: dict[str, Any]) -> dict[str, Any]:
     return json.loads(rest)  # type: ignore[no-any-return]
 
 
-##
-# the payload
-
-
 @pytest.mark.parametrize("agent", AGENTS)
 @pytest.mark.parametrize("stdin", ["", "not json", "[1, 2]", '"text"'])
 def test_input_that_is_not_a_json_object_lets_the_agent_stop(
@@ -226,10 +222,6 @@ def test_a_turn_already_continued_by_the_hook_may_stop(
     answer = hook(monkeypatch, capsys, agent, payload(agent, project.path, active=True))
     assert answer == {}
     assert state.load(project.path) is None
-
-
-##
-# work for the agent
 
 
 @pytest.mark.parametrize("agent", AGENTS)
@@ -255,10 +247,6 @@ def test_a_broken_suite_sends_the_agent_back(
     report = blocked_report(hook(monkeypatch, capsys, agent, payload(agent, project.path)))
     assert report["status"] == "block"
     assert report["next_command"] == "mutineer run --format agent"
-
-
-##
-# the agent may stop
 
 
 @pytest.mark.parametrize("agent", AGENTS)
@@ -326,10 +314,6 @@ def test_a_warn_with_only_human_findings_lets_the_agent_stop(
     )
 
 
-##
-# Mutineer can't run
-
-
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_deleted_rule_lets_the_agent_stop(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -364,10 +348,6 @@ def test_an_unexpected_error_lets_the_agent_stop(
     use_engine(monkeypatch, broken)
     answer = hook(monkeypatch, capsys, agent, payload(agent, project.path))
     assert answer == {"systemMessage": "Mutineer failed: RuntimeError: boom"}
-
-
-##
-# where it runs
 
 
 def test_claude_prefers_its_project_dir(

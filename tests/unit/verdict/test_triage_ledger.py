@@ -58,10 +58,6 @@ def no_points() -> Answer:
     return Answer(function=POINTS, question="survivor_unowned", reason="marketing detail")
 
 
-##
-# without a ledger nothing changes
-
-
 @pytest.mark.parametrize(
     ("make", "kind", "text"),
     [
@@ -84,10 +80,6 @@ def test_no_ledger_gives_the_findings_of_before_answers_existed(
     assert triage(run, build.rule_map, ship_rules) == triage(
         run, build.rule_map, ship_rules, ledger=None
     )
-
-
-##
-# open questions name their commands
 
 
 def test_an_open_unowned_question_names_propose_and_dismiss(
@@ -128,10 +120,6 @@ def test_an_open_guarded_question_names_the_rule_and_the_impl_tests(
         f'mutineer rules dismiss {build.quote} --reason "<why>"',
     ):
         assert part in f.next_action
-
-
-##
-# answers
 
 
 def test_an_answer_matches_by_function_and_kind(build: Any, ship_rules: RulesFile) -> None:
@@ -188,10 +176,6 @@ def test_a_guarded_answer_matches_only_the_same_rules(build: Any, ship_rules: Ru
     assert same.next_action.startswith('Answered before: not part of SHIP-003 ("detail").')
     assert "answer" not in guarded(["SHIP-003", "SHIP-004"]).evidence
     assert "answer" not in guarded([]).evidence
-
-
-##
-# proposals
 
 
 def test_a_new_rule_proposal_matches_through_a_parametrized_test(

@@ -80,5 +80,4 @@ def code(text: str) -> str:
 
 
 def _inline(text: str) -> str:
-    # keep a message on its own list item
     return " ".join(text.split())

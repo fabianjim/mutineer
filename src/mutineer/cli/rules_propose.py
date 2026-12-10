@@ -115,7 +115,6 @@ def _fail(problems: list[str], *, batch: bool) -> None:
 
 
 def _load_rules_if_any(path: Path) -> RulesFile:
-    # proposals can bootstrap a project that has no rules file yet
     if not path.is_file():
         return RulesFile()
     return load_rules(path.read_text(encoding="utf-8"))

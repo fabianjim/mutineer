@@ -53,10 +53,6 @@ def repo(git_repo: Any) -> Any:
     return git_repo
 
 
-##
-# writes and mutants/
-
-
 def test_a_write_outside_mutants_and_mutineer_breaks_the_writes_oracle(repo: Any) -> None:
     before = git_status(repo.path)
     repo.write("mutants/src/app.py", "x = 2\n")
@@ -82,10 +78,6 @@ def test_mutants_left_after_a_failed_recheck_breaks_its_oracle(repo: Any) -> Non
     repo.write("mutants/x.py", "")
     c = call(repo.path, "recheck", code=4, error="mutineer: boom", before=before)
     assert broken(c) == ["no_mutants_left"]
-
-
-##
-# exit codes
 
 
 @pytest.mark.parametrize(
@@ -150,10 +142,6 @@ def test_a_text_report_with_exit_1_needs_strict(repo: Any) -> None:
     assert (broken(plain), broken(strict)) == (["exit_code_matches_report"], [])
 
 
-##
-# commands in the report
-
-
 def test_commands_are_read_from_prose_with_placeholders_filled() -> None:
     text = (
         "Only if no caller can observe the change, run mutineer dispute <this finding's id> "
@@ -193,10 +181,6 @@ def test_a_bad_next_command_breaks_the_commands_oracle(repo: Any) -> None:
     assert broken(c) == ["report_commands_parse"]
 
 
-##
-# baseline_failed and plain pytest
-
-
 def test_baseline_failed_with_plain_pytest_passing_breaks_its_oracle(git_repo: Any) -> None:
     # plain pytest runs mutmut's selection, so the failing test outside it doesn't count
     git_repo.write("tests/ok/test_ok.py", "def test_ok():\n    pass\n")
@@ -234,10 +218,6 @@ def test_baseline_failed_from_changing_test_ids_expects_plain_pytest_to_pass(rep
     report = {"status": "block", "findings": [failed]}
     c = call(repo.path, "run", "--format", "json", code=2, report=report, before=before)
     assert check(c) == []
-
-
-##
-# corpus-only oracles
 
 
 def corpus_broken(c: Call) -> list[str]:
@@ -299,10 +279,6 @@ def test_a_reported_survivor_its_tests_miss_holds(doubler: Any) -> None:
     c = call(doubler.path, "run", "--format", "json", code=0, report=report)
     assert check(c, CORPUS_ORACLES) == []
     assert (doubler.path / "app.py").read_text() == before
-
-
-##
-# the failure message
 
 
 def test_assert_holds_names_each_broken_oracle(repo: Any) -> None:

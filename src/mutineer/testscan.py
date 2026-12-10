@@ -177,9 +177,6 @@ def scan_source(text: str, path: str) -> list[TestFunc]:
     return scanner.tests
 
 
-# ---- normalisation helpers ----
-
-
 def normalise(code: str, mode: Literal["exec", "eval"] = "eval") -> str:
     """Formatting-independent form of ``code``: its AST dump, or collapsed whitespace."""
     try:
@@ -215,7 +212,7 @@ def _module_dotted(node: cst.BaseExpression | cst.ImportFrom) -> str:
 
 def _is_source_module(module: str) -> bool:
     if module.startswith("."):
-        return False  # relative imports from tests are test helpers
+        return False
     top = module.split(".")[0]
     if top in _NOT_SOURCE_MODULES:
         return False
@@ -285,9 +282,6 @@ def _read_imports(module: cst.Module) -> _Context:
 
     module.visit(_Imports())
     return ctx
-
-
-# ---- module structure ----
 
 
 @dataclass(frozen=True)
@@ -408,7 +402,7 @@ class _ModuleScanner(_Base):
         in_test_classes = all(cls.startswith("Test") for cls, _ in self.classes)
         if name.startswith("test") and in_test_classes:
             self.tests.append(self._test(node))
-        return False  # nothing inside a function is collected as a test
+        return False
 
     def _test(self, node: cst.FunctionDef) -> TestFunc:
         marks = self.module_marks

@@ -124,9 +124,6 @@ def test_without_the_option_nothing_is_written(pytester):
     assert not list(pytester.path.rglob("*.json"))
 
 
-##
-# --mutineer-rule-only: the rule pass's test selection
-
 RULE_ONLY_TESTS = """
 import pytest
 
@@ -172,7 +169,6 @@ def test_rule_only_keeps_the_projects_marker_filter(pytester):
 
 
 def test_rule_only_reports_deselected_tests_to_other_plugins(pytester):
-    # mutmut lists tests as collected minus `pytest_deselected`, as for `-m`
     pytester.makepyfile(test_r=RULE_ONLY_TESTS)
     pytester.makeconftest(
         """
@@ -202,10 +198,6 @@ def test_rule_map_still_lists_rule_tests_the_rule_only_option_keeps(pytester):
         "test_r.py::test_slow_rule": ["R-002"],
         "test_r.py::test_cases[1]": ["R-003"],
     }
-
-
-##
-# --mutineer-collected: every collected node id
 
 
 def test_collected_lists_unmarked_and_deselected_tests(pytester):

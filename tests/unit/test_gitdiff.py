@@ -65,9 +65,6 @@ def test_diff_runs_from_merge_base_not_base_tip(shop_repo):
         shop_repo.git("branch", "-f", "main", "main~1")
 
 
-# ---- temporary repos ----
-
-
 @pytest.fixture
 def base_repo(git_repo):
     git_repo.write("a.py", "one\ntwo\nthree\nfour\nfive\n")
@@ -133,7 +130,6 @@ def test_rename_with_edit_staged_not_committed(base_repo):
 
 
 def test_pure_deletion_hunk_points_after_deletion(base_repo):
-    # delete lines 2-3 ("two", "three") so head file is one/four/five
     base_repo.write("a.py", "one\nfour\nfive\n")
     files = by_path(load_diff(base_repo.path, "main", RULES).files)
     # git reports "+1,0" (the line before); the contract wants the line after: 2 ("four")
@@ -186,8 +182,6 @@ def test_paths_are_relative_to_a_subdirectory_root(git_repo):
     assert diff.rules_file_changed_ids == ["A-001"]
 
 
-# ---- rules_file_changed_ids ----
-
 RULE_A = '[[rule]]\nid = "A-001"\nstatement = "a"\n'
 RULE_B = '[[rule]]\nid = "B-001"\nstatement = "b"\n'
 
@@ -200,8 +194,8 @@ RULE_B = '[[rule]]\nid = "B-001"\nstatement = "b"\n'
         (RULE_A, RULE_A + RULE_B, ["B-001"]),
         (RULE_A + RULE_B, RULE_A, ["B-001"]),
         (RULE_A, RULE_A.replace('"a"\n', '"a"\nstatus = "retired"\n'), ["A-001"]),
-        (RULE_A, RULE_A.replace('"a"\n', '"a"\nstatus = "active"\n'), []),  # default made explicit
-        (RULE_B + RULE_A, RULE_A + RULE_B, []),  # reordered
+        (RULE_A, RULE_A.replace('"a"\n', '"a"\nstatus = "active"\n'), []),
+        (RULE_B + RULE_A, RULE_A + RULE_B, []),
         (None, RULE_A, ["A-001"]),
         (RULE_A, None, ["A-001"]),
     ],
@@ -217,9 +211,6 @@ def test_rules_file_changed_ids(git_repo, before, after, expected):
     else:
         git_repo.write(RULES, after)
     assert load_diff(git_repo.path, "main", RULES).rules_file_changed_ids == expected
-
-
-# ---- base resolution ----
 
 
 def test_master_is_the_fallback_base(git_repo):

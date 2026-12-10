@@ -47,7 +47,6 @@ def test_collection_leaves_the_worktree_untouched(shop_clone):
 
     # without __pycache__/ ignored any bytecode written would show up
     (root / ".gitignore").write_text("mutants/\n")
-    # explicit identity: CI runners have no global git config
     subprocess.run(
         ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qam", "x"],
         cwd=root,
@@ -209,7 +208,6 @@ def test_collection_writes_no_bytecode_whatever_the_callers_environment(tmp_path
 
 
 def test_cache_options_in_addopts_collect_with_the_cache_outside_the_project(tmp_path):
-    # --sw writes the cache even under --collect-only
     files = {
         "pytest.ini": "[pytest]\naddopts = --sw --ff\n",
         "test_a.py": "import pytest\n\n@pytest.mark.rule('A-001')\ndef test_a():\n    pass\n",

@@ -206,7 +206,6 @@ def _common(answer: Answer) -> dict[str, Any]:
     return {"systemMessage": answer.message} if answer.message else {}
 
 
-# one function per agent, so the formats can diverge
 FORMATS: dict[Agent, Callable[[Answer], dict[str, Any]]] = {
     Agent.CLAUDE: _claude,
     Agent.CODEX: _codex,

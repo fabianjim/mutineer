@@ -8,7 +8,6 @@ from types import ModuleType
 
 import pytest
 
-# mutmut runs the tests from mutants/, which has no scripts/, so look upward for it
 SCRIPT = next(
     p / "scripts" / "export_schema.py"
     for p in Path(__file__).resolve().parents

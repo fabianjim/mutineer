@@ -54,11 +54,9 @@ def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: 
         raise MutineerError(f"base moved since the last run ({last.base_ref}); run `mutineer run`")
 
     if last.engine_run is None:
-        # mutation didn't run: show the stored verdict again
         emit(last.verdict, format, output)
         return exit_code(last.verdict)
 
-    # mutants an open or confirmed dispute matches wait for a human, so they aren't rerun
     disputed = disputed_names(last.engine_run, Ledger(disputes=load_disputes(root)))
     names = [n for n in last.survivor_names if n not in disputed]
     cap = max_rounds or config.max_rounds
@@ -67,7 +65,6 @@ def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: 
             f"recheck ran {last.rounds} rounds (cap {cap}) and survivors remain; "
             "a human should review the findings"
         )
-    # only a rerun costs a round; re-triaging the stored run with the current ledger is free
     rounds = last.rounds + 1 if names else last.rounds
 
     checked = static_checks(root, config, last.base_ref)
@@ -97,11 +94,8 @@ def _recheck(root: Path, format: OutputFormat, output: Path | None, max_rounds: 
         diff_score=diff_score,
         duration_s=time.monotonic() - started,
     )
-    # a merged verdict can differ from a fresh run's, so the next run is always real
     update: dict[str, object] = {"rounds": rounds, "verdict": verdict, "fingerprint": None}
     if not suite_failed:
-        # on a failed suite, keep the last good results, so the next recheck retries the
-        # same mutants once the suite passes again
         update |= {
             "survivor_names": result.survivor_names,
             "engine_run": merged,

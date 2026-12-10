@@ -120,11 +120,6 @@ def private_temp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path,
     return temproot, system
 
 
-# ---- the race ----
-
-# the race is random: before the fix about 1 run in 7 had a wrong status (7 of 80 runs
-# over both isolations), after it none did in 40; a few rounds make a regression likely
-# to show without slowing the suite much
 ROUNDS = 6
 
 
@@ -149,9 +144,6 @@ def test_sessions_finishing_together_keep_their_statuses(
         assert wrong_statuses(run) == []
 
 
-# ---- the mechanism ----
-
-
 @pytest.mark.parametrize(
     ("isolation", "children"), [("fork", 2), ("forkserver", 1), ("forkserver", 2)]
 )
@@ -174,12 +166,9 @@ def test_no_session_uses_the_default_temp_root(
     assert wrong_statuses(run) == []
     used = log.read_text().splitlines()
     assert used and all(Path(p).is_relative_to(system) for p in used)
-    assert len(set(used)) == len(used)  # no two tests shared a dir
+    assert len(set(used)) == len(used)
     assert list(temproot.iterdir()) == []
-    assert list(system.iterdir()) == []  # the launcher removed its temp dir
-
-
-# ---- a project's own --basetemp ----
+    assert list(system.iterdir()) == []
 
 
 @pytest.mark.parametrize("isolation", ["fork", "forkserver"])

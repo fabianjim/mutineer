@@ -69,7 +69,6 @@ def dump(r: AgentReport) -> dict[str, Any]:
     """``r`` as JSON data: ``location`` and ``next_action`` left out when None."""
     out = r.model_dump(mode="json", exclude={"findings"})
     out["findings"] = [_compact(f) for f in r.findings]
-    # keep the key order of earlier releases, with findings last
     return {k: out[k] for k in AgentReport.model_fields}
 
 
@@ -89,7 +88,6 @@ def instruction(verdict: Verdict, findings: list[Finding]) -> str:
 
 def next_command(verdict: Verdict, findings: list[Finding]) -> str | None:
     if verdict.status == "block":
-        # a suite that fails only under Mutineer fails the same way on the next run
         if _only_baseline_blocks(verdict) and not _unsupported(_mutineer_lines(verdict)):
             return RUN_COMMAND
         return None
@@ -117,7 +115,6 @@ def _unsupported(lines: list[str]) -> bool:
 
 
 def _open_dispute(f: Finding) -> bool:
-    # a confirmed dispute is INFO; an open one still warns
     return f.kind == "mutant_disputed" and f.severity == Severity.WARN
 
 

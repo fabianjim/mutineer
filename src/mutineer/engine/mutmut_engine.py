@@ -153,8 +153,6 @@ class MutmutEngine:
         self.python = python or sys.executable
         self.max_children = max_children
 
-    # ---- public API ----
-
     def run(
         self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
     ) -> EngineRun:
@@ -195,9 +193,6 @@ class MutmutEngine:
         if one.kind == "baseline_failed":
             return finish(baseline_failed=True, baseline_output=one.output)
         if one.kind == "no_tests":
-            # no changed function has a test: report every generated mutant as no_tests,
-            # as mutmut does when only some functions are untested, so untested code always
-            # lowers diff_score; no rule results, because nothing is rule-covered
             untested = [
                 r.model_copy(update={"status": MutantStatus.NO_TESTS})
                 for r in _results(one.exit_codes, functions, "all")
@@ -338,8 +333,6 @@ class MutmutEngine:
             ],
         )
 
-    # ---- subprocesses ----
-
     def _launch(
         self, root: Path, overrides: dict[str, Any], args: list[str]
     ) -> subprocess.CompletedProcess[str]:
@@ -384,7 +377,7 @@ class MutmutEngine:
         assert files and functions, "never call mutmut with an empty scope"
         stats = root / "mutants" / "mutmut-stats.json"
         if stats.is_file():
-            stats.unlink()  # force a fresh test map for this pass's test selection
+            stats.unlink()
         overrides = {
             "only_mutate": [glob_escape(f) for f in files],
             "pytest_add_cli_args": pytest_args,
@@ -405,8 +398,6 @@ class MutmutEngine:
             if any(m in output for m in _BASELINE_FAILED):
                 return _Pass("baseline_failed", tail)
             if _NO_TESTS_AT_ALL in output:
-                # mutmut wrote the generated mutants (untested, exit code None) before
-                # it stopped, so the names are known
                 return _Pass("no_tests", tail, exit_codes=_read_exit_codes(root, files))
             raise EngineError(f"mutmut run failed (exit {proc.returncode}):\n{tail}")
         return _Pass(
@@ -436,11 +427,8 @@ class MutmutEngine:
                 proc = pytest_sessions.run(cmd, root)
             except OSError as exc:
                 raise EngineError(f"could not run pytest: {exc}") from exc
-        # 5: no tests collected; an empty suite isn't a broken one
         failed = proc.returncode not in (0, 5)
         return failed, output_tail((proc.stdout or "") + (proc.stderr or ""))
-
-    # ---- mutant details ----
 
     def _with_details(
         self, root: Path, results: list[MutantResult], functions: list[FunctionRef]
@@ -488,9 +476,6 @@ class MutmutEngine:
                 diff_text, texts[fn.file], fn, anchors[fn.file].get(fn.qualname, fn.start_line)
             )
         return details
-
-
-# ---- helpers (module level so tests can reach them without mutmut) ----
 
 
 def render_anchors(text: str) -> dict[str, int]:
@@ -544,7 +529,7 @@ def locate(diff_text: str, head_lines: list[str], fn: FunctionRef, anchor: int) 
         m = _HUNK.match(raw)
         if m:
             if old_start is not None:
-                break  # one mutation, one hunk; ignore anything after
+                break
             old_start = int(m.group(1))
             continue
         if old_start is None or raw.startswith(("---", "+++")):

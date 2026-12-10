@@ -94,9 +94,6 @@ def _add(project, *requests, existing=None, rules=RULES):
     )
 
 
-# ---- next_id ----
-
-
 def test_next_id_starts_at_001():
     assert next_id("PRICE", []) == "PRICE-001"
 
@@ -130,9 +127,6 @@ def test_add_proposals_allocates_past_retired_marker_and_pending_ids(project):
     assert [a.id for a in added] == ["STRAY-004"]
 
 
-# ---- toml_str and strip_params ----
-
-
 @pytest.mark.parametrize(
     "value",
     [
@@ -159,9 +153,6 @@ def test_toml_str_round_trips_through_tomllib(value):
 )
 def test_strip_params(node_id, stripped):
     assert strip_params(node_id) == stripped
-
-
-# ---- the file ----
 
 
 def test_load_proposals_missing_file_is_empty(tmp_path):
@@ -210,9 +201,6 @@ def test_load_proposals_names_the_bad_table(tmp_path):
     )
     with pytest.raises(RulesError, match=r"\[\[proposal\]\] #2 \(B-001\)"):
         load_proposals(tmp_path)
-
-
-# ---- validate ----
 
 
 def test_valid_new_and_existing_rule_proposals_have_no_problems(project):
@@ -313,9 +301,6 @@ def test_validate_accepts_a_proposals_file(project):
     )
 
 
-# ---- add_proposals ----
-
-
 def test_prefix_requests_are_allocated_in_order(project):
     updated, added, problems = _add(
         project,
@@ -388,9 +373,6 @@ def test_tests_for_an_existing_rule_are_merged_sorted(project):
 def test_statement_is_stored_stripped(project):
     updated, _, _ = _add(project, Request(id="NEW-001", statement="  promise  "))
     assert updated.proposals[0].statement == "promise"
-
-
-# ---- remove_proposals ----
 
 
 def test_remove_a_known_proposal():

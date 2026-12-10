@@ -144,8 +144,6 @@ class _Mutant:
         return self._detail().mutated
 
     def _detail(self) -> MutantResult:
-        # the engine fills the text only for results that weren't killed, so a mutant
-        # killed in the all pass has its text on the rule-pass record
         for r in (self.rule, self.all):
             if r is not None and r.mutated is not None:
                 return r
@@ -190,7 +188,6 @@ def triage(
     """
     unmeasured = _unmeasured(run)
     if run.baseline_failed:
-        # mutant results mean nothing when the suite fails without any mutant
         return Triage([_baseline_failed(run), *unmeasured], rule_score=None, diff_score=None)
 
     refs = {f.mutmut_name: f for f in run.functions}
@@ -255,7 +252,7 @@ def triage(
                 unsure.append(m)
             elif a == "K" and r in _LOST:
                 impl_only.append(m)
-            elif a in _LOST:  # r is lost too here
+            elif a in _LOST:
                 finding = _survivor_rule(m, ref, rule_ids, rule_tests, rules_by_id, reach)
                 dispute = disputes.get(m.key) if m.key is not None else None
                 if dispute is None:
@@ -267,7 +264,6 @@ def triage(
                 else:
                     disputed.append(_disputed(finding, m, ref, dispute))
                     if dispute.status == "confirmed":
-                        # counted as lost above; a confirmed one counts in no score
                         rule_total -= 1
                         unscored.add(m.name)
         if impl_only:
@@ -319,9 +315,6 @@ def disputed_names(run: EngineRun, ledger: Ledger) -> set[str]:
         and (d := disputes.get(m.key)) is not None
         and d.status in ("open", "confirmed")
     }
-
-
-# ---- helpers ----
 
 
 def _disputes(ledger: Ledger | None) -> dict[DisputeKey, Dispute]:

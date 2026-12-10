@@ -163,7 +163,7 @@ def test_lone_staticmethod_and_classmethod_are_mutable(tmp_path: Path) -> None:
         """,
     )
     assert names(code) == ["pkg.mod.xǁBoxǁstat", "pkg.mod.xǁBoxǁmake"]
-    assert code.functions[0].ref.start_line == 3  # the def line, decorator excluded
+    assert code.functions[0].ref.start_line == 3
 
 
 def test_decorated_functions_are_unmeasured(tmp_path: Path) -> None:

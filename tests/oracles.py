@@ -124,9 +124,6 @@ class Oracle:
     check: Callable[[Call], list[str]]
 
 
-# ---- shared helpers ----
-
-
 def git_status(root: Path) -> tuple[str, ...]:
     """``git status --porcelain --ignored --untracked-files=all`` in ``root``, one entry a line."""
     out = subprocess.run(
@@ -161,7 +158,6 @@ def parse_command(command: str) -> None:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     tokens = list(lexer)
-    # the command ends at the first shell operator (a pipe, a redirection)
     cut = next((i for i, t in enumerate(tokens) if t in SHELL_OPERATORS), len(tokens))
     args = tokens[1:cut]
     cmd = typer.main.get_command(app)
@@ -244,9 +240,6 @@ def _mutmut_pytest_args(root: Path) -> tuple[list[str], list[str]]:
     )
 
 
-# ---- the oracles ----
-
-
 def _writes_only_under_mutants_and_mutineer(call: Call) -> list[str]:
     after = git_status(call.root)
     changed = sorted(set(after) ^ set(call.before))
@@ -326,16 +319,12 @@ def _baseline_failed_fails_plain_pytest(call: Call) -> list[str]:
 
 
 ORACLES: tuple[Oracle, ...] = (
-    # first, so nothing another oracle runs (plain pytest) counts as the call's writes
     Oracle("writes_only_under_mutants_and_mutineer", _writes_only_under_mutants_and_mutineer),
     Oracle("no_mutants_left", _no_mutants_left),
     Oracle("exit_code_matches_report", _exit_code_matches_report),
     Oracle("report_commands_parse", _report_commands_parse),
     Oracle("baseline_failed_fails_plain_pytest", _baseline_failed_fails_plain_pytest),
 )
-
-
-# ---- corpus-only oracles ----
 
 
 def _gets_a_verdict(call: Call) -> list[str]:
@@ -432,7 +421,6 @@ def _tail(text: str, lines: int = 15) -> str:
 CORPUS_ORACLES: tuple[Oracle, ...] = (
     Oracle("gets_a_verdict", _gets_a_verdict),
     Oracle("plain_pytest_passes", _plain_pytest_passes),
-    # last: it edits a source file, then restores it
     Oracle("survivor_survives_in_source", _survivor_survives_in_source),
 )
 

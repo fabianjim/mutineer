@@ -127,7 +127,6 @@ def answered_parts(f: Finding) -> tuple[str, str, str, str]:
     ev = f.evidence
     name = ev.get("qualname") or ev.get("function") or f.kind
     mutants = ev.get("mutants")
-    # a dispute is about one mutant
     many = len(mutants) if isinstance(mutants, list) else 0
     n = 1 if f.kind == "mutant_disputed" else many
     count = f"{n} mutant" if n == 1 else f"{n} mutants"
