@@ -87,7 +87,26 @@ each distinct list in its own forked child (at most ``max_workers`` at a time). 
 pollution hidden in one stats child kills every mutant of a function falsely, because each
 mutant runs only its function's tests in a fresh process; a function with a survivor
 can't be affected. A failing check prints its pytest output and a ``POLLUTED_KILLS`` line
-naming the function and its tests, and the launcher exits 1: a failing baseline.
+naming the function and its tests, and the launcher exits 1: a failing baseline. A check
+that crashed prints its output and a line naming its exit code, and the launcher exits 1
+without ``POLLUTED_KILLS``: an error.
+
+``run`` names a test whose parametrize ids change between collections (built at import
+from the time, randomness or a counter). The tests are listed once, and every later session
+(stats children, forced fail, mutants, unmutated checks) imports the test module again and
+selects them by the listed id, so pytest finds none and ends with its usage error (4),
+which mutmut raises as ``BadTestExecutionCommandsException``. The ``execute_pytest``
+wrapper keeps every node each session collected (``_collected_plugin``); when a session
+ends that way and a requested parametrized id is missing while its test was collected
+under other ids, it appends the test to a file under its temp dir instead of raising, so a
+mutant isn't killed falsely or left to time out. A session without a mutant returns
+``EXIT_STALE_IDS`` (41, unused by mutmut and pytest). A mutant's session can't tell ids
+that change on every import from ids its mutant changed (a parametrize value computed by
+the mutated code), so it returns a kill: ``EXIT_RULE_KILLED`` when the rule-first plugin
+would run such a test first (``_owns_stale``), else 1. The unmutated check reruns those ids
+without a mutant to tell the two apart. Once mutmut is done, whatever else failed, the
+launcher prints a ``STALE_IDS`` line per test whose ids changed in a session without a
+mutant, skips or ends the unmutated check, and exits 1: a failing baseline.
 
 ``run`` gives every pytest session mutmut starts its own basetemp. Sessions run
 concurrently (mutants, split stats children, and the forced-fail, listing and warm-up runs
@@ -121,7 +140,8 @@ Private mutmut names used: ``mutmut.configuration._load_config``, ``._config``,
 ``duration_by_test`` (read); ``collect_stats`` on ``ForkServerRunner`` and ``ForkRunner``
 (replaced), their ``.list_all_tests`` and ``.max_workers``, ``ForkServerRunner``'s
 ``.test_runner_class`` and ``.test_runner_args``,
-``mutmut.runners.harness.CollectTestsFailedException``, ``PytestRunner.run_stats``,
+``mutmut.runners.harness.CollectTestsFailedException`` and
+``.BadTestExecutionCommandsException``, ``PytestRunner.run_stats``,
 ``mutmut.models.results.StatsResult``, and ``state()``'s ``function_dependencies`` and
 ``stats_time`` (merged);
 ``mutmut.runners.harness.PytestRunner.execute_pytest`` (replaced);
@@ -137,7 +157,7 @@ passing unchanged through ``ForkRunner.submit`` (``os._exit(result)``),
 ``ForkServerRunner._forkserver_main`` (``os._exit(exit_code)``) and
 ``_register_mutant_result`` into ``.meta``'s ``exit_code_by_key``;
 ``mutmut.stats.status_by_exit_code`` tolerating an unknown code (a ``defaultdict``); and 40
-being unused by mutmut (33-37, 24, -24, 152, 255, -9, -11) and pytest (0-5). Checked on
+and 41 being unused by mutmut (33-37, 24, -24, 152, 255, -9, -11) and pytest (0-5). Checked on
 mutmut 3.8.1 and main @ 2c034f2. Ownership relies on, checked on mutmut 3.8.1, 3.10.0 and
 main @ 7b16732: (1) ``mutmut.mutation.trampoline.record_trampoline_hit(name, caller=None)``,
 a module global the trampoline looks up on each call, replaced; (2) the trampoline frame
@@ -196,6 +216,17 @@ POLLUTED_KILLS = (
     "mutineer: every mutant was killed, but the covering tests also fail without a mutant"
 )
 """The fixed start of the line naming a function whose unmutated check failed."""
+EXIT_STALE_IDS = 41
+"""A session that found no test by a listed id whose parametrize ids changed since; unused
+by mutmut and pytest."""
+STALE_IDS = "mutineer: a test's parametrize ids change between collections"
+"""The fixed start of the line naming a test whose parametrize ids changed since the listing."""
+_STALE_IDS_FILE = "stale-ids"
+"""Under the launcher's temp dir: a ``kind<TAB>test<TAB>missing id`` line per missing id."""
+_MUTANT = "mutant"
+"""The kind of a line from a mutant's session: its mutant may have changed the ids."""
+_UNMUTATED = "unmutated"
+"""The kind of a line from a session without a mutant: the ids change on their own."""
 _GLOB_SUFFIX = "__mutmut_*"
 
 _OWNERSHIP: _Ownership | None = None
@@ -331,15 +362,28 @@ def main(argv: list[str]) -> None:
     owner = os.getpid()
     try:
         _own_temp_dirs(temp_root, rule_first=rule_first)
+        failure: SystemExit | None = None
         try:
             cli()
         except SystemExit as exc:
             # click ends a normal run with SystemExit(0); anything else is mutmut failing,
             # or a forked child that escaped
-            if exc.code not in (0, None) or os.getpid() != owner:
+            if os.getpid() != owner:
                 raise
+            if exc.code not in (0, None):
+                failure = exc
         sys.stdout.flush()
-        code = check_full_kills()  # its sessions need temp_root
+        code = 0
+        if failure is None and not _stale_ids(temp_root, _UNMUTATED):
+            # its sessions need temp_root; it reruns, without a mutant, the ids pytest found
+            # no test by under one, so ids that change on their own are reported below
+            under_mutant = _stale_ids(temp_root, _MUTANT)
+            code = check_full_kills(sorted({i for ids in under_mutant.values() for i in ids}))
+        # whatever else failed: a test mutmut couldn't select explains it
+        if _report_stale_ids(temp_root):
+            code = 1
+        elif failure is not None:
+            raise failure
     finally:
         # forked children leave through os._exit; one that escaped with an exception must
         # not remove the dir its siblings still use
@@ -479,7 +523,7 @@ def _own_temp_dirs(root: str, *, rule_first: bool = False) -> None:
     with the ownership once it is known. With ownership on, every stats session gets
     ``_ownership_plugin``.
     """
-    from mutmut.runners.harness import PytestRunner
+    from mutmut.runners.harness import BadTestExecutionCommandsException, PytestRunner
 
     original = PytestRunner.execute_pytest
 
@@ -492,7 +536,8 @@ def _own_temp_dirs(root: str, *, rule_first: bool = False) -> None:
                 if config.option.basetemp is None:
                     config.option.basetemp = tempfile.mkdtemp(dir=root)
 
-        plugins = [*(kwargs.get("plugins") or []), OwnBasetemp()]
+        collected = _collected_plugin()
+        plugins = [*(kwargs.get("plugins") or []), OwnBasetemp(), collected]
         stats = os.environ.get("MUTANT_UNDER_TEST") == MUTMUT_STATS
         if rule_first and not stats:
             plugins.append(_rule_first_plugin(owners=_OWNERS, function=_CHECK_FUNCTION))
@@ -500,9 +545,132 @@ def _own_temp_dirs(root: str, *, rule_first: bool = False) -> None:
             plugins.append(_ownership_plugin(_OWNERSHIP))
         kwargs["plugins"] = plugins
         cache = cache_args(tempfile.mkdtemp(dir=root))
-        return int(original(self, [*cache, *params], **kwargs))
+        try:
+            return int(original(self, [*cache, *params], **kwargs))
+        except BadTestExecutionCommandsException:  # pytest's usage error, exit 4
+            stale = _changed_ids(params, collected.nodeids)
+            if not stale:
+                raise
+            mutant = os.environ.get("MUTANT_UNDER_TEST", "")
+            under_mutant = "__mutmut_" in mutant
+            kind = _MUTANT if under_mutant else _UNMUTATED
+            # every process can append here; the launcher reads it once mutmut is done
+            with open(os.path.join(root, _STALE_IDS_FILE), "a", encoding="utf-8") as file:
+                file.writelines(f"{kind}\t{test}\t{missing}\n" for test, missing in stale)
+            if not under_mutant:
+                return EXIT_STALE_IDS
+            # the mutant changed the ids, unless they change on every import, which the
+            # launcher's rerun without a mutant tells apart; a kill either way
+            if rule_first and _owns_stale(mutant, stale, collected.rule_tests):
+                return EXIT_RULE_KILLED
+            return 1
 
     PytestRunner.execute_pytest = execute_pytest  # type: ignore[method-assign]
+
+
+def _collected_plugin() -> Any:
+    """A pytest plugin whose ``nodeids`` holds every node its session collected.
+
+    It wraps ``pytest_make_collect_report``, which runs for every collector pytest collects,
+    also while it looks a requested id up (``pytest_collectreport`` doesn't, there), so a
+    parametrized test's items are kept even when no requested id matched them. Call it only
+    where pytest may be imported.
+    """
+    import pytest
+
+    class Collected:
+        def __init__(self) -> None:
+            self.nodeids: set[str] = set()
+            # the parametrized tests, without their ids, whose items carry a rule id
+            self.rule_tests: set[str] = set()
+
+        @pytest.hookimpl(hookwrapper=True)
+        def pytest_make_collect_report(self, collector: Any) -> Any:
+            outcome = yield
+            report = outcome.get_result()
+            for node in report.result or ():
+                nodeid = str(node.nodeid)
+                self.nodeids.add(nodeid)
+                test = _parametrized_test(nodeid)
+                if test is not None and isinstance(node, pytest.Item) and _is_rule_test(node):
+                    self.rule_tests.add(test)
+
+    return Collected()
+
+
+def _parametrized_test(nodeid: str) -> str | None:
+    """The test of a parametrized node id, without its parametrize id; ``None`` if it has none.
+
+    The parametrize id starts at the first ``[`` after the file's ``::``: a file path never
+    holds ``::`` and a class or function name never holds ``[``, but the id itself can hold
+    both.
+    """
+    path, sep, rest = nodeid.partition("::")
+    name, bracket, _ = rest.partition("[")
+    return f"{path}{sep}{name}" if sep and bracket else None
+
+
+def _changed_ids(params: Sequence[str], collected: set[str]) -> list[tuple[str, str]]:
+    """The requested parametrized test ids whose test was collected under other ids only.
+
+    Returns ``(test, missing id)`` pairs, the test named without its parametrize id: pytest
+    found no item by the id, but found that test's items with other ids, so its ids changed
+    since the collection that listed them.
+    """
+    out = []
+    for param in params:
+        test = _parametrized_test(param)
+        if test is None or param in collected:
+            continue
+        if any(n.startswith(test + "[") for n in collected):
+            out.append((test, param))
+    return out
+
+
+def _owns_stale(mutant: str, stale: list[tuple[str, str]], rule_tests: set[str]) -> bool:
+    """Whether a test whose ids ``mutant`` changed is one the rule-first plugin counts first.
+
+    With ownership, a test owning the mutant's function; without, a rule test. Such a test
+    can't run under the mutant, as if it failed first: ``EXIT_RULE_KILLED``.
+    """
+    if _OWNERS is None:
+        return any(test in rule_tests for test, _ in stale)
+    from mutmut.utils.format_utils import mangled_name_from_mutant_name
+
+    owning = _OWNERS.get(mangled_name_from_mutant_name(mutant), {})
+    return any(_test_id(missing) in owning for _, missing in stale)
+
+
+def _stale_ids(root: str, kind: str) -> dict[str, list[str]]:
+    """The tests sessions of ``kind`` under ``root`` found under other ids only.
+
+    Maps each test to the ids pytest found no item by, sorted. ``kind`` is ``_UNMUTATED``
+    (stats children, the forced fail, unmutated checks) or ``_MUTANT``.
+    """
+    try:
+        text = Path(root, _STALE_IDS_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    out: dict[str, set[str]] = {}
+    for line in text.splitlines():
+        of_kind, _, rest = line.partition("\t")
+        test, _, missing = rest.partition("\t")
+        if of_kind == kind:
+            out.setdefault(test, set()).add(missing)
+    return {test: sorted(ids) for test, ids in out.items()}
+
+
+def _report_stale_ids(root: str) -> bool:
+    """Print a ``STALE_IDS`` line per test whose ids changed without a mutant; whether any did."""
+    stale = _stale_ids(root, _UNMUTATED)
+    for test, ids in sorted(stale.items()):
+        missing = ids[0]
+        print(
+            f"{STALE_IDS}: {test} (pytest found no {missing}). Mutineer lists the tests "
+            "once and runs them by id in later processes, so give this test ids that are "
+            "the same on every import, not built from the time, randomness or a counter"
+        )
+    return bool(stale)
 
 
 def _is_rule_test(item: Any) -> bool:
@@ -717,7 +885,7 @@ def _stats_in_children(
             # several children can report the same function: keep every edge
             state().function_dependencies[key] |= callers
         failed = failed or result.exit_code
-        tests_failed = tests_failed or bool(result.exit_code)
+        tests_failed = tests_failed or result.exit_code not in (0, EXIT_STALE_IDS)
     if _OWNERSHIP is not None and not failed:
         _publish_owners(payloads)
     return int(failed), tests_failed
@@ -801,7 +969,7 @@ def _in_children(
     return results
 
 
-def _watch_full_kills() -> Callable[[], int]:
+def _watch_full_kills() -> Callable[[Sequence[str]], int]:
     """Prepare the unmutated check of the functions none of whose mutants survived.
 
     A test that passes only after another one ran in the same process (test pollution) can
@@ -821,7 +989,10 @@ def _watch_full_kills() -> Callable[[], int]:
     failure exits ``EXIT_RULE_KILLED``: a failure like any other here, and a kill (not 0) in
     the recorded codes. With ownership on, the function's owning tests come first instead,
     as for its mutants; the plugin can't read the function from ``MUTANT_UNDER_TEST``, so
-    the child sets ``_CHECK_FUNCTION`` before its session. It returns 0 when all pass;
+    the child sets ``_CHECK_FUNCTION`` before its session. The check is given the ids pytest
+    found no test by in a mutant's session, and runs them unmutated in one more child, whose
+    result it ignores: if pytest finds none there either, ``execute_pytest`` records the test
+    as one whose ids change on their own. It returns 0 when all pass;
     otherwise it prints each failing check's pytest output and a ``POLLUTED_KILLS`` line per
     function, and returns 1. A check that crashed prints its own line instead, without
     ``POLLUTED_KILLS``, so the run fails as an error.
@@ -859,13 +1030,15 @@ def _watch_full_kills() -> Callable[[], int]:
 
         return stop_all_workers
 
-    def run_unmutated(make_runner: Callable[[], Any], tests: list[str], function: str) -> int:
+    def run_unmutated(
+        make_runner: Callable[[], Any], tests: list[str], function: str | None
+    ) -> int:
         global _CHECK_FUNCTION
         set_mutant_under_test("")  # mutmut's value for the clean run
         _CHECK_FUNCTION = function  # in this forked child only: the rule-first plugin reads it
         return int(make_runner().run_tests(mutant_name=None, tests=tests))
 
-    def check() -> int:
+    def check(stale: Sequence[str] = ()) -> int:
         if interrupted or not runners:
             return 0
         runner = runners[-1]
@@ -885,7 +1058,7 @@ def _watch_full_kills() -> Callable[[], int]:
             if _OWNERS is not None:  # the plugin then moves this function's owning tests first
                 tests = _owning_first(tests, _OWNERS.get(function, {}))
             functions_by_tests.setdefault(tuple(tests), []).append(function)
-        if not functions_by_tests:
+        if not functions_by_tests and not stale:
             return 0
 
         def make_runner() -> Any:
@@ -900,15 +1073,18 @@ def _watch_full_kills() -> Callable[[], int]:
             functools.partial(run_unmutated, make_runner, list(tests), functions_by_tests[tests][0])
             for tests in lists
         ]
+        if stale:  # its result is only whether pytest finds them: execute_pytest records that
+            jobs.append(functools.partial(run_unmutated, make_runner, list(stale), None))
+        results = _in_children(jobs, limit=runner.max_workers, capture=True)
         failed = 0
-        for key, (code, sent, output) in zip(
-            lists, _in_children(jobs, limit=runner.max_workers, capture=True), strict=True
-        ):
+        for key, (code, sent, output) in zip(lists, results[: len(lists)], strict=True):
             # 5: pytest collected none of them, as for the mutants, whose status says so
-            if sent in (0, 5):
+            # EXIT_STALE_IDS: the launcher reports the test once mutmut is done
+            if sent in (0, 5, EXIT_STALE_IDS):
                 continue
             functions = ", ".join(functions_by_tests[key])
             if sent is None:
+                print(output, end="")
                 print(f"mutineer: the unmutated check of {functions} crashed (exit {code})")
                 failed = 1
                 continue

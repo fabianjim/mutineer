@@ -18,6 +18,10 @@ POLLUTION_OUTPUT = (
     "mutineer: the stats run was split over processes; a test may depend on another test "
     "having run first in the same process (test pollution), which Mutineer doesn't support"
 )
+STALE_IDS_OUTPUT = (
+    "mutineer: a test's parametrize ids change between collections: tests/test_t.py::test_t "
+    "(pytest found no tests/test_t.py::test_t[12:00:01])"
+)
 
 
 def call(
@@ -219,6 +223,14 @@ def test_baseline_failed_with_plain_pytest_failing_holds(git_repo: Any) -> None:
 def test_baseline_failed_from_test_pollution_expects_plain_pytest_to_pass(repo: Any) -> None:
     before = git_status(repo.path)
     failed = finding("baseline_failed", evidence={"output": f"...\n{POLLUTION_OUTPUT}\n"})
+    report = {"status": "block", "findings": [failed]}
+    c = call(repo.path, "run", "--format", "json", code=2, report=report, before=before)
+    assert check(c) == []
+
+
+def test_baseline_failed_from_changing_test_ids_expects_plain_pytest_to_pass(repo: Any) -> None:
+    before = git_status(repo.path)
+    failed = finding("baseline_failed", evidence={"output": f"...\n{STALE_IDS_OUTPUT}\n"})
     report = {"status": "block", "findings": [failed]}
     c = call(repo.path, "run", "--format", "json", code=2, report=report, before=before)
     assert check(c) == []

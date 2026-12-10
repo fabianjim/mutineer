@@ -18,8 +18,9 @@ check Mutineer on a real repo as well as in the e2e tests.
 - ``baseline_failed_fails_plain_pytest``: a ``baseline_failed`` finding in a ``--format
   json`` report means plain pytest (as mutmut runs it, from the repo root) fails too. Not
   checked when the finding reports test pollution in the split stats run, which Mutineer
-  doesn't support; then plain pytest is expected to pass. One-way: plain pytest failing
-  while Mutineer passes is not a violation.
+  doesn't support, or a test whose parametrize ids change between collections, which plain
+  pytest lists and runs in one process; then plain pytest is expected to pass. One-way:
+  plain pytest failing while Mutineer passes is not a violation.
 
 Corpus-only oracles (``CORPUS_ORACLES``), for a repo configured to run, as in
 ``scripts/corpus.py``; some e2e tests on the toy fixture expect a call that can't run:
@@ -56,7 +57,7 @@ import typer
 from typer.core import TyperGroup
 
 from mutineer.cli import app
-from mutineer.engine._launch import POLLUTED_KILLS, TEST_POLLUTION
+from mutineer.engine._launch import POLLUTED_KILLS, STALE_IDS, TEST_POLLUTION
 
 SHELL_OPERATORS = frozenset({"|", "||", "&", "&&", ";", "<", ">", "<<", ">>", "(", ")"})
 JSON_FORMATS = ("json", "agent")
@@ -311,8 +312,9 @@ def _baseline_failed_fails_plain_pytest(call: Call) -> list[str]:
     if not failed:
         return []
     outputs = [str(f.get("evidence", {}).get("output", "")) for f in failed]
-    if any(TEST_POLLUTION in o or POLLUTED_KILLS in o for o in outputs):
-        # test pollution in the split stats run: plain pytest passing is expected
+    if any(TEST_POLLUTION in o or POLLUTED_KILLS in o or STALE_IDS in o for o in outputs):
+        # test pollution in the split stats run, or a test whose ids change between
+        # collections: plain pytest lists and runs in one process, so it passing is expected
         return []
     proc = call.pytest_after
     if proc.returncode == 0:

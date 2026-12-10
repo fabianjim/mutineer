@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from mutineer.engine.mutmut_engine import MutmutEngine
+from mutineer.errors import EngineError
 from mutineer.models import Diff, EngineRun, MutantResult, MutantStatus, RuleMap
 from mutineer.rules import collect_rule_map
 
@@ -727,6 +728,123 @@ def test_unmutated_check_only_for_functions_without_survivors(
         # fastest first, as ForkRunner ran them: test_c let most mutants through to test_a
         assert checked == g_tests
         assert any(starts == g_tests for starts in by_mutant.values())
+
+
+# a different id on every import of the module, so in every process that collects it
+EVERY_IMPORT_ID_TESTS = """\
+import time
+
+import pytest
+from pkg.m import f, g
+
+
+@pytest.mark.parametrize("x", [1], ids=[str(time.time_ns())])
+def test_f(x):
+    assert f(x) == 2
+
+
+def test_g():
+    assert g(2) == 4
+"""
+
+# the same id in the listing and the stats run, another one in the mutants' sessions
+STATS_ONLY_ID_TESTS = """\
+import os
+
+import pytest
+from pkg.m import f, g
+
+
+@pytest.mark.parametrize("x", [1], ids=[f"stats-{os.environ.get('MUTANT_UNDER_TEST') == 'stats'}"])
+def test_f(x):
+    assert f(x) == 2
+
+
+def test_g():
+    assert g(2) == 4
+"""
+
+
+def assert_changing_ids_block(run: EngineRun) -> None:
+    assert run.baseline_failed
+    assert run.results == []
+    out = run.baseline_output or ""
+    assert "tests/test_m.py::test_f " in out  # the test, named without its parametrize id
+    assert "parametrize ids change between collections" in out
+
+
+@pytest.mark.parametrize("isolation", ["fork", "forkserver"])
+@pytest.mark.parametrize("tests", [EVERY_IMPORT_ID_TESTS, STATS_ONLY_ID_TESTS])
+def test_test_ids_that_change_between_collections_block(
+    git_repo: Any, diff_of: DiffOf, isolation: str, tests: str
+) -> None:
+    root = pkg_repo(git_repo, isolation, tests)
+    run = MutmutEngine(max_children=2).run(diff_of(root), {}, root)
+    assert_changing_ids_block(run)
+
+
+# the same id in every unmutated import; a mutant of f changes it
+MUTANT_CHANGED_ID_TESTS = """\
+import pytest
+from pkg.m import f, g
+
+
+@pytest.mark.parametrize("x", [f(1)])
+def test_f(x):
+    assert x == 2
+
+
+def test_g():
+    assert g(2) == 4
+"""
+
+
+@pytest.mark.parametrize("rule", [False, True])
+def test_test_ids_a_mutant_changes_kill_it(git_repo: Any, diff_of: DiffOf, rule: bool) -> None:
+    # under forkserver the test module is imported before a mutant is set, so f's mutants
+    # survive there: not this behaviour
+    tests = MUTANT_CHANGED_ID_TESTS
+    if rule:
+        tests = tests.replace("def test_f", '@pytest.mark.rule("R-1")\ndef test_f')
+    root = pkg_repo(git_repo, "fork", tests)
+    rule_map = collect_rule_map(root)
+    run = MutmutEngine(max_children=2).run(diff_of(root), rule_map, root)
+    assert not run.baseline_failed, run.baseline_output
+    expected = [(K, K if rule else None)] * len(pairs(run, "pkg.m.x_f"))
+    assert expected
+    assert pairs(run, "pkg.m.x_f") == expected
+
+
+CRASHING_CHECK_TESTS = """\
+import os
+
+from pkg.m import f, g
+
+
+def test_f():
+    f(1)  # result unchecked: every f mutant survives
+
+
+def test_g(capsys):
+    if os.environ.get("MUTANT_UNDER_TEST") == "":  # the unmutated check only
+        with capsys.disabled():
+            print("leaving the unmutated check early")
+        os._exit(3)
+    assert g(2) == 4
+    assert g(3) == 6
+"""
+
+
+@pytest.mark.parametrize("isolation", ["fork", "forkserver"])
+def test_crashed_unmutated_check_shows_its_output(
+    git_repo: Any, diff_of: DiffOf, isolation: str
+) -> None:
+    root = pkg_repo(git_repo, isolation, CRASHING_CHECK_TESTS)
+    with pytest.raises(EngineError) as caught:
+        MutmutEngine().run(diff_of(root), {}, root)
+    message = str(caught.value)
+    assert "leaving the unmutated check early" in message
+    assert "the unmutated check of pkg.m.x_g crashed (exit 3)" in message
 
 
 # ---- rule tests first ----

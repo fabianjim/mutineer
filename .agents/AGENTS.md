@@ -110,7 +110,12 @@ for them:
     A split can fail a suite with test pollution, which Mutineer doesn't support. After the
     mutants, rerun unmutated the covering tests of each function with no survivor, as its
     mutants ran them, because pollution inside one stats child kills every mutant of such
-    a function falsely; a failure is a failing baseline;
+    a function falsely; a failure is a failing baseline. A test whose parametrize ids
+    change between imports (time, randomness, a counter) can't be selected by its listed
+    id in those processes: a session without a mutant exits 41 instead of mutmut's error,
+    and the run is a failing baseline naming the test. In a mutant's session it counts as a
+    kill, because the mutant may have changed the ids (a parametrize value computed by the
+    mutated code); those ids are then rerun without a mutant to tell the two apart;
   - give every pytest session mutmut starts its own basetemp, unless the project sets one:
     sessions sharing pytest's default temp root crash in its cleanup when they finish
     together, and the crash becomes a false kill or timeout;
