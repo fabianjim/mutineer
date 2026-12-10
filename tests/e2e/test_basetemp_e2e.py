@@ -123,6 +123,7 @@ def private_temp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path,
 ROUNDS = 6
 
 
+@pytest.mark.stress
 @pytest.mark.parametrize("isolation", ["fork", "forkserver"])
 def test_sessions_finishing_together_keep_their_statuses(
     git_repo: Any,

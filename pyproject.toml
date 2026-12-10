@@ -23,6 +23,7 @@ mutineer = "mutineer.pytest_plugin"
 [dependency-groups]
 dev = [
     "mypy>=1.10",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.6",
 ]
 
@@ -63,6 +64,7 @@ testpaths = ["tests"]
 addopts = ["--strict-markers", "-ra"]
 markers = [
     "slow: end-to-end tests that build fixture repos and run mutmut",
+    "stress: slow tests that repeat a run many times to catch a race; their own tier",
 ]
 
 [tool.ruff]

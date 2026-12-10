@@ -160,7 +160,12 @@ for them:
   an accepted rule with that rule.
 - Never assert on mutmut mutant numbers (`__mutmut_3`); assert on the mutated source text.
 - Unit tests go in `tests/unit/`; end-to-end tests in `tests/e2e/`, marked
-  `@pytest.mark.slow` and built on `tests/fixtures/make_fixture.sh`.
+  `@pytest.mark.slow` and built on `tests/fixtures/make_fixture.sh`. An e2e test that
+  repeats a run to catch a race is also marked `@pytest.mark.stress`: the stress tier, kept
+  out of the slow tier because it is long and only catches a regression some of the time.
+- The suite runs in parallel with pytest-xdist (`-n auto`) on the command line only, never
+  in `addopts`: Mutineer and mutmut run pytest with the project's `addopts`, and `-n` there
+  makes `uv run mutineer run` on this repo a failing baseline.
 - Mutineer must never write outside `mutants/` and `.mutineer/` in a user's project,
   except in the explicit human commands `init` (`.gitignore`; with `--agent`, `.claude/`,
   `.agents/skills/`, `.codex/`) and `rules accept` (the rules file, rule markers in tests).
@@ -194,10 +199,12 @@ uv run ruff format --check
 uv run mypy src
 uv run python scripts/export_schema.py --check
 uv run python scripts/check_comments.py --check
-uv run pytest -m "not slow"
-uv run pytest -m slow            # if you touched the engine, the CLI or e2e tests
+uv run pytest -n auto -m "not slow"
+uv run pytest -n auto -m "slow and not stress"   # if you touched the engine, the CLI or e2e tests
+uv run pytest -n auto -m stress                  # if you touched how mutmut's pytest sessions start
 uv run mutineer run --no-mutation
 ```
 
-Report any failure with its output. The full `uv run mutineer run` mutation-tests your
+Report any failure with its output. CI runs the fast tier on every push and pull request,
+and the slow and stress tiers on `main`. The full `uv run mutineer run` mutation-tests your
 diff and takes several minutes on a large one; run it when you change behaviour.
