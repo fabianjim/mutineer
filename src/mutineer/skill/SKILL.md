@@ -35,8 +35,11 @@ job is to prove those promises with tests, not to chase every mutant.
    command. From that last report, give the human the status, the scores and the findings
    for a human in a few lines.
 
-If the report says the suite fails on its own, make the tests pass without weakening a
-rule test, then run `next_command`. If `recheck` exits 3 (round cap) or 4 (no previous run,
+If the report says the suite fails under Mutineer, run the tests with plain pytest. If they
+fail, make them pass without weakening a rule test, then run `next_command`; if they pass,
+stop and report it to the human. If it says to stop because the tests fail only because of
+how Mutineer runs them, stop: report what it says to the human, and don't change the tests
+for it unless asked. If `recheck` exits 3 (round cap) or 4 (no previous run,
 or the merge-base moved), run `mutineer run --format agent` again or hand over.
 
 ## The Stop hook

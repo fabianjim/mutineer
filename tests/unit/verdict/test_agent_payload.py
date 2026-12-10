@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from mutineer.engine._launch import POLLUTED_KILLS, STALE_IDS, TEST_POLLUTION
 from mutineer.models import AGENT_SCHEMA_VERSION, AgentReport, Location, Score
 from mutineer.reporters import agent
 from mutineer.verdict import decide
@@ -119,3 +120,45 @@ def test_the_payload_is_compact_and_keeps_non_ascii(build: Any) -> None:
     text = agent.render(verdict)
     assert '"status":"warn","rule_score":null,' in text
     assert "≥" in text
+
+
+def baseline(build: Any, *lines: str) -> Any:
+    output = "\n".join(["1 failed", *lines, "failed to collect stats"])
+    return build.finding(
+        "block", kind="baseline_failed", check="mutation", evidence={"output": output}
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"{STALE_IDS}: tests/t.py::test_f (pytest found no tests/t.py::test_f[1765])",
+        f"{POLLUTED_KILLS}: pkg.m.x_f (tests/t.py::test_b); a test likely depends on another",
+    ],
+)
+def test_a_suite_the_launcher_shows_fails_only_under_mutineer_stops_the_agent(
+    build: Any, line: str
+) -> None:
+    out = payload(baseline(build, line))
+    assert out["next_command"] is None
+    assert out["instruction"] == f"{agent.ONLY_UNDER_MUTINEER_INSTRUCTION} {line}"
+    assert out["findings"] == []
+
+
+def test_a_failing_suite_is_work_with_the_launchers_hint(build: Any) -> None:
+    out = payload(baseline(build, TEST_POLLUTION))
+    assert out["instruction"] == f"{agent.BROKEN_SUITE_INSTRUCTION} {TEST_POLLUTION}"
+    assert out["next_command"] == agent.RUN_COMMAND
+
+
+def test_a_failing_suite_without_a_hint_is_work(build: Any) -> None:
+    out = payload(baseline(build))
+    assert out["instruction"] == agent.BROKEN_SUITE_INSTRUCTION
+    assert out["next_command"] == agent.RUN_COMMAND
+
+
+def test_another_block_beside_an_unsupported_suite_is_for_a_human(build: Any) -> None:
+    weakened = build.finding("block", kind="rule_test_weakened")
+    out = payload(baseline(build, f"{STALE_IDS}: tests/t.py::test_f (pytest found no x)"), weakened)
+    assert out["instruction"] == agent.BLOCKED_INSTRUCTION
+    assert out["next_command"] is None

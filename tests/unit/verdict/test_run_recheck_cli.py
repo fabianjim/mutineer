@@ -317,7 +317,7 @@ def test_the_agent_is_told_to_fix_an_uncollectable_suite(
     project.write("tests/test_broken.py", BROKEN_TEST)
     assert main(["run", "--format", "agent"]) == 2
     out = agent_json(capsys)
-    assert out["instruction"].startswith("The test suite fails without any mutant")
+    assert out["instruction"].startswith("The test suite fails under Mutineer")
     assert out["findings"] == []
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from mutineer.engine._launch import POLLUTED_KILLS, STALE_IDS
 from mutineer.models import AgentFinding, AgentReport, Audience, Finding, Severity, Verdict
 
 RUN_COMMAND = "mutineer run --format agent"
@@ -27,9 +28,20 @@ BLOCKED_INSTRUCTION = (
     "Report the status to a human."
 )
 BROKEN_SUITE_INSTRUCTION = (
-    "The test suite fails without any mutant, so nothing was measured. Run the tests to see "
-    "the failure, make them pass without weakening a rule test, then run next_command."
+    "The test suite fails under Mutineer, so nothing was measured. Run the tests with plain "
+    "pytest. If they fail, make them pass without weakening a rule test, then run "
+    "next_command. If they pass, the failure comes only from how Mutineer runs them, which "
+    "it doesn't support: stop and report it to a human."
 )
+ONLY_UNDER_MUTINEER_INSTRUCTION = (
+    "Stop: the tests fail only because of how Mutineer runs them, which it doesn't support, "
+    "so nothing was measured. Don't change the tests for it unless a human asks; report it "
+    "to a human."
+)
+UNSUPPORTED = (STALE_IDS, POLLUTED_KILLS)
+"""The starts of the launcher's lines that show a suite fails only under Mutineer: a test
+whose parametrize ids change between imports, and tests that pass together in the stats run
+but fail apart without a mutant (test pollution)."""
 DONE_INSTRUCTION = "Nothing for you to do. Report the status; anything else is for a human."
 DISPUTES_PENDING_INSTRUCTION = (
     "Nothing else for you to do: no survivor_rule is left, and your disputes wait for a "
@@ -63,7 +75,11 @@ def dump(r: AgentReport) -> dict[str, Any]:
 
 def instruction(verdict: Verdict, findings: list[Finding]) -> str:
     if verdict.status == "block":
-        return BROKEN_SUITE_INSTRUCTION if _only_baseline_blocks(verdict) else BLOCKED_INSTRUCTION
+        if not _only_baseline_blocks(verdict):
+            return BLOCKED_INSTRUCTION
+        said = _mutineer_lines(verdict)
+        first = ONLY_UNDER_MUTINEER_INSTRUCTION if _unsupported(said) else BROKEN_SUITE_INSTRUCTION
+        return " ".join([first, *said])
     if findings:
         return WORK_INSTRUCTION
     if any(_open_dispute(f) for f in verdict.findings):
@@ -73,13 +89,31 @@ def instruction(verdict: Verdict, findings: list[Finding]) -> str:
 
 def next_command(verdict: Verdict, findings: list[Finding]) -> str | None:
     if verdict.status == "block":
-        return RUN_COMMAND if _only_baseline_blocks(verdict) else None
+        # a suite that fails only under Mutineer fails the same way on the next run
+        if _only_baseline_blocks(verdict) and not _unsupported(_mutineer_lines(verdict)):
+            return RUN_COMMAND
+        return None
     return RECHECK_COMMAND if findings else None
 
 
 def _only_baseline_blocks(verdict: Verdict) -> bool:
     blocking = {f.kind for f in verdict.findings if f.severity == Severity.BLOCK}
     return blocking == {"baseline_failed"}
+
+
+def _mutineer_lines(verdict: Verdict) -> list[str]:
+    """The lines where the launcher says what it saw (``mutineer: ...``) in the output of
+    each ``baseline_failed``. Free: the output is already in the finding."""
+    out = []
+    for f in verdict.findings:
+        output = f.evidence.get("output")
+        if f.kind == "baseline_failed" and isinstance(output, str):
+            out += [line for line in output.splitlines() if line.startswith("mutineer: ")]
+    return out
+
+
+def _unsupported(lines: list[str]) -> bool:
+    return any(line.startswith(UNSUPPORTED) for line in lines)
 
 
 def _open_dispute(f: Finding) -> bool:

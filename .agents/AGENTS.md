@@ -115,7 +115,9 @@ for them:
     id in those processes: a session without a mutant exits 41 instead of mutmut's error,
     and the run is a failing baseline naming the test. In a mutant's session it counts as a
     kill, because the mutant may have changed the ids (a parametrize value computed by the
-    mutated code); those ids are then rerun without a mutant to tell the two apart;
+    mutated code); those ids are then rerun without a mutant to tell the two apart.
+    With a `STALE_IDS` or `POLLUTED_KILLS` line in the output the agent report says stop,
+    with no `next_command`; Mutineer runs nothing extra to find a cause;
   - give every pytest session mutmut starts its own basetemp, unless the project sets one:
     sessions sharing pytest's default temp root crash in its cleanup when they finish
     together, and the crash becomes a false kill or timeout;
