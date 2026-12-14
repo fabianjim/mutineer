@@ -214,6 +214,10 @@ uv run pytest -n auto -m stress                  # if you touched how mutmut's p
 uv run mutineer run --no-mutation
 ```
 
+Run each one, and the full `uv run mutineer run`, through `uv run python scripts/checks.py
+<command>`: it saves the result under a key from the tree's content and the merge-base, and
+on the same files prints a saved pass instead of rerunning (`--list` shows them).
+
 Report any failure with its output. CI runs the fast tier on every push and pull request,
 and the slow and stress tiers on `main`. The full `uv run mutineer run` mutation-tests your
 diff and takes several minutes on a large one; run it when you change behaviour.
