@@ -19,11 +19,21 @@ nothing does.
 For each change, the repo is reset to ``main``, the change applied (committed on a branch,
 or left uncommitted, as in the field trial it comes from), and
 ``mutineer run --no-reuse --format json`` run with the venv's own ``mutineer``. The call is
-checked with ``ORACLES`` and ``CORPUS_ORACLES``. One line is printed per repo and change,
-then for each failure the oracle, the command and the evidence.
+checked with ``ORACLES`` and ``CORPUS_ORACLES``, which hold on any repo, and its outcome
+with the one pinned for the change. One line is printed per repo and change, then for each
+failure the oracle (or ``expected outcome``), the command and the evidence.
 
-Exit 0 when every change keeps every oracle, 1 when one breaks, 2 when a repo can't be
-built or the arguments are wrong.
+The outcome pinned for each change is in ``tests/corpus/<repo>/expected.toml``, one table
+per change: ``status`` (``pass``, ``warn`` or ``block``) and ``kinds``, the finding kinds
+the report has, each once, in any order. Survivor counts and scores are not pinned: a
+mutant that times out on a loaded machine counts in no score. A pinned value records
+today's behaviour, not the correct one. When a change to Mutineer alters an outcome on
+purpose, run that case and copy its ``got`` values into ``expected.toml`` in the same
+change; when it alters one by accident, the run has caught a regression.
+
+Exit 0 when every change keeps every oracle and its pinned outcome, 1 when one doesn't, 2
+when a repo can't be built, a pinned outcome is missing or malformed, or the arguments are
+wrong.
 """
 
 from __future__ import annotations
@@ -37,8 +47,10 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 DATA = CHECKOUT / "tests" / "corpus"
@@ -48,6 +60,8 @@ from oracles import CORPUS_ORACLES, ORACLES, Call, check, git_status  # noqa: E4
 
 PYTHON = "3.14"
 RUN_TIMEOUT_S = 900
+EXPECTED = "expected.toml"
+STATUSES = ("pass", "warn", "block")
 ERROR_LINE = re.compile(r"^.*(?:ERROR|Error|crashed|not found).*$", re.MULTILINE)
 GIT_ENV = dict(
     os.environ,
@@ -111,6 +125,64 @@ class BuildError(Exception):
 
 
 @dataclass(frozen=True)
+class Outcome:
+    """What a corpus change is pinned to: the verdict and the finding kinds, each once."""
+
+    status: str | None
+    kinds: tuple[str, ...]
+
+    def __str__(self) -> str:
+        return f"status {self.status or 'no verdict'}, kinds [{', '.join(self.kinds)}]"
+
+
+def outcome_of(report: dict[str, Any] | None) -> Outcome:
+    """The outcome of a ``--format json`` report; ``None`` is a call with no verdict."""
+    if report is None:
+        return Outcome(None, ())
+    kinds = {str(f.get("kind")) for f in report.get("findings", [])}
+    return Outcome(report.get("status"), tuple(sorted(kinds)))
+
+
+def mismatch(expected: Outcome, got: Outcome) -> str | None:
+    """The evidence for a failure when ``got`` isn't ``expected``; None when it is."""
+    if got == expected:
+        return None
+    return f"expected: {expected}\n  got:      {got}"
+
+
+def load_expected(repo: Repo, data: Path = DATA) -> dict[str, Outcome]:
+    """The outcome pinned for each of ``repo``'s changes, from its ``expected.toml``.
+
+    Raises ``ValueError`` when the file is missing or unreadable, a change has no outcome,
+    the file names a change ``repo`` doesn't have, or a value has the wrong shape.
+    """
+    path = data / repo.name / EXPECTED
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+    unknown = sorted(set(table) - set(repo.changes))
+    if unknown:
+        raise ValueError(f"{path}: no such change: {', '.join(unknown)}")
+    pinned: dict[str, Outcome] = {}
+    for change in repo.changes:
+        entry = table.get(change)
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path}: no outcome pinned for {change!r}")
+        status, kinds = entry.get("status"), entry.get("kinds")
+        if set(entry) != {"status", "kinds"}:
+            raise ValueError(f"{path}: [{change}] needs exactly the keys status and kinds")
+        if status not in STATUSES:
+            raise ValueError(f"{path}: [{change}] status must be one of {', '.join(STATUSES)}")
+        if not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds):
+            raise ValueError(f"{path}: [{change}] kinds must be a list of strings")
+        if len(set(kinds)) != len(kinds):
+            raise ValueError(f"{path}: [{change}] kinds lists a kind twice")
+        pinned[change] = Outcome(status, tuple(sorted(kinds)))
+    return pinned
+
+
+@dataclass(frozen=True)
 class Result:
     case: str
     seconds: float
@@ -136,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--dir must be outside this checkout ({CHECKOUT})")
     try:
         selected = _select(args.cases)
+        expected = {repo.name: load_expected(repo) for repo, _ in selected}
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -150,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{repo.name:<22} BUILD FAILED\n{_indent(str(exc))}", flush=True)
             continue
         for change in changes:
-            result = _run_case(repo, change, root, python, workdir)
+            result = _run_case(repo, change, root, python, workdir, expected[repo.name][change])
             results.append(result)
             mark = "ok  " if not result.failures else "FAIL"
             print(f"{result.case:<22} {mark} {result.summary}, {result.seconds:.1f} s", flush=True)
@@ -267,7 +340,9 @@ def _cmd(argv: list[str], cwd: Path, env: dict[str, str]) -> str:
     return proc.stdout
 
 
-def _run_case(repo: Repo, change: str, root: Path, python: str, workdir: Path) -> Result:
+def _run_case(
+    repo: Repo, change: str, root: Path, python: str, workdir: Path, expected: Outcome
+) -> Result:
     case = f"{repo.name}/{change}"
     try:
         _reset(root)
@@ -316,6 +391,9 @@ def _run_case(repo: Repo, change: str, root: Path, python: str, workdir: Path) -
         f"oracle {v.oracle}\n  command: {command}\n  evidence: {_clip(v.detail)}"
         for v in violations
     ]
+    differs = mismatch(expected, outcome_of(call.report))
+    if differs is not None:
+        failures.append(f"expected outcome ({case})\n  command: {command}\n  {differs}")
     if failures and output:
         failures.append(f"report: {report}")
     return Result(case, seconds, summary, failures)

@@ -1,0 +1,11 @@
+[small]
+status = "block"
+kinds = ["baseline_failed"]
+
+[medium]
+status = "block"
+kinds = ["baseline_failed", "unmeasured_change"]
+
+[large]
+status = "block"
+kinds = ["baseline_failed", "special_case_suspected", "unmeasured_change"]

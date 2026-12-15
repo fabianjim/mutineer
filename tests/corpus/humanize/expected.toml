@@ -1,0 +1,7 @@
+[small]
+status = "warn"
+kinds = ["survivor_rule"]
+
+[medium]
+status = "pass"
+kinds = ["unmeasured_change"]

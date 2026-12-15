@@ -1,0 +1,7 @@
+[small]
+status = "warn"
+kinds = ["guarded_by_impl_only", "survivor_rule", "unmeasured_change"]
+
+[medium]
+status = "pass"
+kinds = ["mutant_inconclusive", "special_case_suspected", "survivor_unowned", "unmeasured_change"]
