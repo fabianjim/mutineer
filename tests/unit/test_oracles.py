@@ -53,6 +53,13 @@ def repo(git_repo: Any) -> Any:
     return git_repo
 
 
+@pytest.fixture
+def green(git_repo: Any) -> Any:
+    git_repo.write("tests/test_ok.py", "def test_ok():\n    pass\n")
+    git_repo.commit()
+    return git_repo
+
+
 def test_a_write_outside_mutants_and_mutineer_breaks_the_writes_oracle(repo: Any) -> None:
     before = git_status(repo.path)
     repo.write("mutants/src/app.py", "x = 2\n")
@@ -204,19 +211,19 @@ def test_baseline_failed_with_plain_pytest_failing_holds(git_repo: Any) -> None:
     assert check(c) == []
 
 
-def test_baseline_failed_from_test_pollution_expects_plain_pytest_to_pass(repo: Any) -> None:
-    before = git_status(repo.path)
+def test_baseline_failed_from_test_pollution_expects_plain_pytest_to_pass(green: Any) -> None:
+    before = git_status(green.path)
     failed = finding("baseline_failed", evidence={"output": f"...\n{POLLUTION_OUTPUT}\n"})
     report = {"status": "block", "findings": [failed]}
-    c = call(repo.path, "run", "--format", "json", code=2, report=report, before=before)
+    c = call(green.path, "run", "--format", "json", code=2, report=report, before=before)
     assert check(c) == []
 
 
-def test_baseline_failed_from_changing_test_ids_expects_plain_pytest_to_pass(repo: Any) -> None:
-    before = git_status(repo.path)
+def test_baseline_failed_from_changing_test_ids_expects_plain_pytest_to_pass(green: Any) -> None:
+    before = git_status(green.path)
     failed = finding("baseline_failed", evidence={"output": f"...\n{STALE_IDS_OUTPUT}\n"})
     report = {"status": "block", "findings": [failed]}
-    c = call(repo.path, "run", "--format", "json", code=2, report=report, before=before)
+    c = call(green.path, "run", "--format", "json", code=2, report=report, before=before)
     assert check(c) == []
 
 

@@ -109,27 +109,39 @@ def stdin_from_a_pipe() -> Iterator[None]:
             os.close(fd)
 
 
-def run(mutineer: Any, root: Path) -> tuple[int, Any]:
-    return mutineer(root, "run", "--no-reuse", "--base", "main")
+UNMEASURED = {"function": (), "constant": ("unmeasured_change",)}
+"""The kinds each ``change`` gives: module-level code is reported, never measured."""
 
 
-def test_flat_repo_passes(git_repo: Any, mutineer: Any) -> None:
-    code, report = run(mutineer, flat_repo(git_repo))
-    assert (code, report["status"]) == (0, "pass"), report["findings"]
+def run(shape: Any, root: Path, change: str = "function", *, corpus: bool = True) -> Any:
+    """``corpus=False`` when the test sets ``PYTHONSAFEPATH``: plain pytest in that
+    environment can't import the flat package, which is why Mutineer drops it."""
+    return shape(
+        root,
+        "--no-reuse",
+        "--base",
+        "main",
+        status="pass",
+        kinds=UNMEASURED[change],
+        corpus=corpus,
+    )
+
+
+def test_flat_repo(git_repo: Any, shape: Any) -> None:
+    assert run(shape, flat_repo(git_repo)).code == 0
 
 
 @pytest.mark.parametrize("option", ["--ff", "--lf", "--nf", "--sw"])
-def test_addopts_that_need_the_cache_plugin_run_to_a_verdict(
-    git_repo: Any, mutineer: Any, option: str
-) -> None:
-    code, report = run(mutineer, flat_repo(git_repo, addopts=option))
-    assert (code, report["status"]) == (0, "pass"), report["findings"]
-    assert report["diff_score"] == {"killed": 1, "total": 1}
+def test_addopts_that_need_the_cache_plugin(git_repo: Any, shape: Any, option: str) -> None:
+    ran = run(shape, flat_repo(git_repo, addopts=option))
+    assert ran.code == 0
+    assert ran.report["diff_score"] == {"killed": 1, "total": 1}
 
 
-def test_new_first_keeps_a_rule_kill(git_repo: Any, mutineer: Any) -> None:
-    # a rule test and a newer impl test both catch sub's mutant; --nf on an empty cache
-    # would run the newer file first, so the rule pass would see the impl test fail first
+def test_new_first_with_an_older_rule_test(git_repo: Any, shape: Any) -> None:
+    """A rule test and a newer impl test both catch sub's mutant; ``--nf`` on an empty
+    cache would run the newer file first, so the rule pass would see the impl test fail
+    first."""
     rules = (
         'version = 1\n\n[[rule]]\nid = "CALC-001"\nstatement = "sub subtracts"\nseam = "calc.sub"\n'
     )
@@ -148,49 +160,45 @@ def test_new_first_keeps_a_rule_kill(git_repo: Any, mutineer: Any) -> None:
         files={".mutineer/rules.toml": rules, "tests/test_rule.py": rule_test},
     )
     os.utime(root / "tests/test_rule.py", (1_000_000, 1_000_000))
-    code, report = run(mutineer, root)
-    assert (code, report["status"]) == (0, "pass"), report["findings"]
-    assert report["rule_score"] == {"killed": 1, "total": 1}
+    ran = run(shape, root)
+    assert ran.code == 0
+    assert ran.report["rule_score"] == {"killed": 1, "total": 1}
 
 
 @pytest.mark.parametrize("change", ["function", "constant"])
-def test_non_utf8_output_under_dash_s_gets_a_verdict(
-    git_repo: Any, mutineer: Any, change: str
-) -> None:
+def test_non_utf8_output_under_dash_s(git_repo: Any, shape: Any, change: str) -> None:
     root = flat_repo(git_repo, addopts="-s", change=change)
     (root / "tests/test_bad.py").write_text('import os\n\nos.write(1, b"bad \\xff byte\\n")\n')
-    code, report = run(mutineer, root)
-    assert (code, report["status"]) == (0, "pass"), report["findings"]
+    assert run(shape, root, change).code == 0
 
 
-def test_pythonsafepath_changes_nothing(
-    git_repo: Any, mutineer: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_pythonsafepath_set(git_repo: Any, shape: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     root = flat_repo(git_repo)
     monkeypatch.setenv("PYTHONSAFEPATH", "1")
-    code, report = run(mutineer, root)
-    assert (code, report["status"]) == (0, "pass"), report["findings"]
-    assert report["diff_score"] == {"killed": 1, "total": 1}
+    ran = run(shape, root, corpus=False)
+    assert ran.code == 0
+    assert ran.report["diff_score"] == {"killed": 1, "total": 1}
 
 
 @pytest.mark.parametrize("change", ["function", "constant"])
 def test_every_session_sees_the_same_environment(
     git_repo: Any,
-    mutineer: Any,
+    shape: Any,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     change: str,
 ) -> None:
+    """``-s`` lets the session's own stdin reach the tests; without it pytest points fd 0
+    at /dev/null itself. mutmut's sessions run inside ``mutants/``, which holds no
+    ``mutants/`` to ignore."""
     log = tmp_path / "sessions.jsonl"
-    # -s: the session's own stdin reaches the tests; without it pytest points fd 0 at
-    # /dev/null itself
     root = flat_repo(git_repo, addopts="-s", change=change, conftest=PROBE.format(log=str(log)))
     monkeypatch.setenv("PYTHONSAFEPATH", "1")
     monkeypatch.setenv("FORCE_COLOR", "1")
 
     with stdin_from_a_pipe():
-        code, report = run(mutineer, root)
-    assert (code, report["status"]) == (0, "pass"), report["findings"]
+        ran = run(shape, root, change, corpus=False)
+    assert ran.code == 0
 
     records = [json.loads(line) for line in log.read_text().splitlines()]
     collection = [r for r in records if r["collect_only"] and not r["in_mutants"]]
@@ -205,7 +213,6 @@ def test_every_session_sees_the_same_environment(
         assert r["NO_COLOR"] == "1"
         assert r["dont_write_bytecode"] is True
         assert r["stdin_is_devnull"] is True
-        # mutmut's sessions run inside mutants/, which holds no mutants/ to ignore
         assert r["ignores_mutants"] or r["in_mutants"]
         assert r["cache_dir"] is not None
         assert not Path(r["cache_dir"]).is_relative_to(root)
@@ -213,14 +220,15 @@ def test_every_session_sees_the_same_environment(
     assert len(set(caches)) == len(caches)
 
 
-def test_a_run_leaves_no_caches_in_the_project(
-    shop_copy: Any, mutineer: Any, monkeypatch: pytest.MonkeyPatch
+def test_shop_without_pythondontwritebytecode(
+    shop_copy: Any, shape: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A run leaves no ``.pytest_cache`` or ``__pycache__`` in the project."""
     root = shop_copy.path
     shop_copy.git("checkout", "-q", "agent")
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
-    code, _ = mutineer(root, "run", "--no-reuse")
-    assert code != 4
+    ran = shape(root, "--no-reuse", status="pass", kinds=("survivor_unowned", "survivor_unowned"))
+    assert ran.code == 0
     left = [
         p.relative_to(root).as_posix()
         for p in root.rglob("*")

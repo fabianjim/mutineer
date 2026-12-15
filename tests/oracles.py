@@ -306,8 +306,6 @@ def _baseline_failed_fails_plain_pytest(call: Call) -> list[str]:
         return []
     outputs = [str(f.get("evidence", {}).get("output", "")) for f in failed]
     if any(TEST_POLLUTION in o or POLLUTED_KILLS in o or STALE_IDS in o for o in outputs):
-        # test pollution in the split stats run, or a test whose ids change between
-        # collections: plain pytest lists and runs in one process, so it passing is expected
         return []
     proc = call.pytest_after
     if proc.returncode == 0:
@@ -430,9 +428,10 @@ def check(call: Call, oracles: tuple[Oracle, ...] = ORACLES) -> list[Violation]:
     return [Violation(o.name, detail) for o in oracles for detail in o.check(call)]
 
 
-def assert_holds(call: Call) -> None:
-    """Raise an ``AssertionError`` naming each oracle ``call`` breaks."""
-    violations = check(call)
+def assert_holds(call: Call, oracles: tuple[Oracle, ...] = ORACLES) -> None:
+    """Raise an ``AssertionError`` naming each of ``oracles`` (by default ``ORACLES``) that
+    ``call`` breaks."""
+    violations = check(call, oracles)
     if violations:
         lines = "\n".join(f"- {v}" for v in violations)
         raise AssertionError(f"`mutineer {' '.join(call.argv)}` in {call.root}:\n{lines}")

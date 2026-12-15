@@ -185,7 +185,7 @@ for them:
   the project for each session (never `-p no:cacheprovider`: a project's `--lf`, `--ff`,
   `--nf` or `--sw` needs the plugin; sessions that run rule tests first turn `--nf` off,
   because on an empty cache it would reorder every test). Sessions in the project root
-  also pass `--rootdir=. --ignore=mutants`. `tests/e2e/verdict/test_pytest_sessions_e2e.py`
+  also pass `--rootdir=. --ignore=mutants`. `tests/e2e/shapes/test_pytest_sessions_e2e.py`
   checks every session. Subprocesses use `sys.executable`.
 - Experiments go in a temporary directory or a fixture copy, never in this repo's tracked
   files.
