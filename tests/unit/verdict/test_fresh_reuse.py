@@ -329,6 +329,39 @@ def test_no_state_is_stale(project: Any, capsys: Any) -> None:
     assert code == 1 and out.startswith("stale:")
 
 
+@pytest.mark.parametrize(
+    ("before", "reasons"),
+    [
+        ("no state", [f"no {state.STATE_FILE}"]),
+        ("unreadable state", [f"{state.STATE_FILE} can't be read"]),
+        ("no fingerprint", ["the last run stored no fingerprint"]),
+        ("two changes", ["python", "environment"]),
+    ],
+)
+def test_stale_names_every_reason(
+    project: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch, before: str, reasons: list[str]
+) -> None:
+    if before != "no state":
+        run_no_mutation(capsys)
+    if before == "unreadable state":
+        project.write(state.STATE_FILE, "not json")
+    if before == "no fingerprint":
+        saved = state.load(project.path)
+        assert saved is not None
+        stripped = saved.model_copy(update={"fingerprint": None})
+        project.write(state.STATE_FILE, stripped.model_dump_json())
+    if before == "two changes":
+        monkeypatch.setattr(sys, "version", sys.version + " (patched)")
+        monkeypatch.setenv("PYTHONHASHSEED", "1")
+    code, out = fresh(capsys, "--no-mutation")
+    assert code == 1
+    assert out.startswith("stale: ") and out.count("\n") == 1
+    if len(reasons) > 1:
+        assert out == "stale: " + "; ".join(reasons) + "\n"
+    else:
+        assert reasons[0] in out
+
+
 def test_an_unknown_base_cannot_run(project: Any, capsys: Any) -> None:
     assert main(["fresh", "--base", "nope"]) == 4
 
@@ -339,6 +372,28 @@ def test_fresh_writes_nothing(ran: Any, capsys: Any) -> None:
     fresh(capsys, "--no-mutation")
     assert (ran.path / state.STATE_FILE).read_bytes() == before
     assert not (ran.path / "mutants").exists()
+
+
+def _tree(root: Path) -> dict[str, bytes | None]:
+    """Every path outside ``.git``: a file's bytes, or None for a directory."""
+    return {
+        p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None
+        for p in root.rglob("*")
+        if ".git" not in p.relative_to(root).parts
+    }
+
+
+@pytest.mark.parametrize("answer", ["fresh", "stale", "no state", "unknown base"])
+def test_fresh_writes_no_file_whatever_it_answers(project: Any, capsys: Any, answer: str) -> None:
+    if answer != "no state":
+        run_no_mutation(capsys)
+    if answer == "stale":
+        project.write("src/pkg/mod.py", "def double(x):\n    return 2 * x\n")
+    args = ["--base", "nope"] if answer == "unknown base" else []
+    before = _tree(project.path)
+    code, _ = fresh(capsys, "--no-mutation", *args)
+    assert code == {"fresh": 0, "stale": 1, "no state": 1, "unknown base": 4}[answer]
+    assert _tree(project.path) == before
 
 
 @pytest.mark.rule("REUSE-001")

@@ -1,0 +1,52 @@
+# Rules proposed with `mutineer rules propose`. A human accepts one with
+# `mutineer rules accept <id>` or drops it with `mutineer rules reject <id>`.
+# Mutineer rewrites this file; comments are not kept.
+version = 1
+
+[[proposal]]
+id = "HOOK-001"
+statement = "`hook stop` always exits 0 with exactly one JSON object on stdout, and sends the agent back only when the agent report has a `next_command`: never on `stop_hook_active`, unreadable input, findings only a human can act on, or its own error"
+seam = "mutineer.cli.hook.stop"
+tests = ["tests/unit/test_hook_cli.py::test_a_block_only_a_human_can_lift_lets_the_agent_stop", "tests/unit/test_hook_cli.py::test_a_broken_suite_sends_the_agent_back", "tests/unit/test_hook_cli.py::test_a_deleted_rule_lets_the_agent_stop", "tests/unit/test_hook_cli.py::test_a_pass_lets_the_agent_stop", "tests/unit/test_hook_cli.py::test_a_turn_already_continued_by_the_hook_may_stop", "tests/unit/test_hook_cli.py::test_a_warn_with_only_human_findings_lets_the_agent_stop", "tests/unit/test_hook_cli.py::test_an_unchanged_tree_runs_nothing", "tests/unit/test_hook_cli.py::test_an_unexpected_error_lets_the_agent_stop", "tests/unit/test_hook_cli.py::test_claude_prefers_its_project_dir", "tests/unit/test_hook_cli.py::test_codex_runs_in_the_session_cwd_from_a_subdirectory", "tests/unit/test_hook_cli.py::test_input_that_is_not_a_json_object_lets_the_agent_stop", "tests/unit/test_hook_cli.py::test_nothing_but_the_answer_reaches_stdout", "tests/unit/test_hook_cli.py::test_outside_a_git_repository_lets_the_agent_stop", "tests/unit/test_hook_cli.py::test_rule_survivors_send_the_agent_back"]
+
+[[proposal]]
+id = "HOOK-002"
+statement = "Once the agent's survivors have had `max_rounds` rounds, `hook stop` lets the agent stop and tells a human to review, whatever mix of `run`, `recheck` and `hook stop` came before"
+seam = "mutineer.cli.hook.stop"
+tests = ["tests/unit/test_hook_cli.py::test_survivors_no_test_kills_reach_a_human_whatever_the_agent_runs", "tests/unit/test_hook_cli.py::test_the_recheck_cap_hands_over_to_a_human"]
+
+[[proposal]]
+id = "ROUNDS-001"
+statement = "`recheck` exits 3 and reruns nothing once the agent's survivors have had `max_rounds` rounds, and adds a round only when it reruns survivors"
+seam = "mutineer.cli.recheck.recheck"
+tests = ["tests/unit/test_hook_cli.py::test_survivors_no_test_kills_reach_a_human_whatever_the_agent_runs", "tests/unit/verdict/test_run_recheck_cli.py::test_recheck_cap_comes_from_config", "tests/unit/verdict/test_run_recheck_cli.py::test_recheck_reruns_survivors_and_keeps_the_denominator", "tests/unit/verdict/test_run_recheck_cli.py::test_recheck_round_cap_needs_a_human", "tests/unit/verdict/test_run_recheck_cli.py::test_recheck_with_only_disputed_survivors_retriages_for_free"]
+
+[[proposal]]
+id = "ROUNDS-002"
+statement = "`run` never resets the round count while one of its survivors or open disputes is a stored one, compared by syntax tree; only new survivors start a new count"
+seam = "mutineer.cli.run.run"
+tests = ["tests/unit/test_hook_cli.py::test_survivors_no_test_kills_reach_a_human_whatever_the_agent_runs", "tests/unit/verdict/test_run_recheck_cli.py::test_a_broken_suite_keeps_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_a_first_run_without_mutation_spends_no_round", "tests/unit/verdict/test_run_recheck_cli.py::test_a_formatting_change_keeps_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_a_run_facing_the_same_survivors_keeps_the_round_count", "tests/unit/verdict/test_run_recheck_cli.py::test_a_run_where_one_survivor_is_left_keeps_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_a_second_run_facing_the_same_survivors_counts_a_round", "tests/unit/verdict/test_run_recheck_cli.py::test_a_state_file_from_before_the_survivor_keys_keeps_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_a_survivor_a_recheck_killed_doesnt_keep_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_changed_code_with_different_survivors_starts_a_new_count", "tests/unit/verdict/test_run_recheck_cli.py::test_disputing_every_survivor_keeps_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_renumbered_survivors_with_the_same_text_keep_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_runs_without_mutation_keep_the_count", "tests/unit/verdict/test_run_recheck_cli.py::test_survivors_now_caught_only_by_implementation_tests_start_a_new_count", "tests/unit/verdict/test_run_recheck_cli.py::test_survivors_under_a_confirmed_dispute_start_a_new_count"]
+
+[[proposal]]
+id = "INIT-001"
+statement = "`init` never overwrites: an existing rules file, skill or agent config it can't merge into is left byte for byte, it only adds what is missing, and a second run changes nothing"
+seam = "mutineer.cli.init.init"
+tests = ["tests/unit/rules/test_rules_cli_commands.py::test_init_never_overwrites_and_only_appends_missing_entries", "tests/unit/rules/test_rules_cli_commands.py::test_init_twice_changes_nothing", "tests/unit/test_init_agent.py::test_any_mutineer_stop_hook_counts_as_present", "tests/unit/test_init_agent.py::test_codex_config_toml_without_hooks_uses_json", "tests/unit/test_init_agent.py::test_codex_hook_already_in_json_is_not_added_to_toml", "tests/unit/test_init_agent.py::test_codex_toml_that_cant_take_the_hook_is_left_unchanged", "tests/unit/test_init_agent.py::test_codex_with_hooks_table_in_config_toml_appends_toml", "tests/unit/test_init_agent.py::test_different_skill_is_left_unchanged", "tests/unit/test_init_agent.py::test_existing_config_keeps_every_other_key_event_and_hook", "tests/unit/test_init_agent.py::test_failure_for_one_agent_still_installs_the_other", "tests/unit/test_init_agent.py::test_init_without_agent_writes_only_rules_and_gitignore", "tests/unit/test_init_agent.py::test_second_run_changes_no_byte_and_says_already_present", "tests/unit/test_init_agent.py::test_unmergeable_config_is_left_unchanged_and_exits_4"]
+
+[[proposal]]
+id = "EXIT-001"
+statement = "`run` exits 0 on pass or warn, 1 on warn with `--strict`, and 2 on block; `recheck` exits 0 on pass or warn and 2 on block"
+seam = "mutineer.verdict.exit_code"
+tests = ["tests/unit/verdict/test_run_recheck_cli.py::test_a_suite_that_cannot_be_collected_blocks", "tests/unit/verdict/test_run_recheck_cli.py::test_strict_turns_warn_into_exit_1", "tests/unit/verdict/test_run_recheck_cli.py::test_the_exit_code_follows_the_verdict"]
+
+[[proposal]]
+id = "FRESH-001"
+statement = "`fresh` exits 0 exactly when `run` with the same options would reuse the last verdict, otherwise exits 1 with one `stale:` line naming every reason, and writes no file"
+seam = "mutineer.cli.fresh.fresh"
+tests = ["tests/unit/verdict/test_fresh_reuse.py::test_a_block_is_never_reused_across_a_changed_mutineer", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_config", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_environment_variable", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_ignored_file_under_a_source_path", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_ignored_file_under_a_test_path", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_ignored_ledger_file", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_installed_distribution", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_ledger_file", "tests/unit/verdict/test_fresh_reuse.py::test_a_changed_python", "tests/unit/verdict/test_fresh_reuse.py::test_a_conftest_above_a_project_in_a_subdirectory", "tests/unit/verdict/test_fresh_reuse.py::test_a_deleted_file", "tests/unit/verdict/test_fresh_reuse.py::test_a_new_untracked_file", "tests/unit/verdict/test_fresh_reuse.py::test_a_rebase_onto_a_new_base_commit", "tests/unit/verdict/test_fresh_reuse.py::test_a_reused_run_keeps_the_new_base_name", "tests/unit/verdict/test_fresh_reuse.py::test_a_reused_run_renders_with_the_current_format", "tests/unit/verdict/test_fresh_reuse.py::test_an_edit_during_the_run_stores_no_fingerprint", "tests/unit/verdict/test_fresh_reuse.py::test_an_edited_file_the_diff_had_not_touched", "tests/unit/verdict/test_fresh_reuse.py::test_an_edited_tracked_file", "tests/unit/verdict/test_fresh_reuse.py::test_an_unknown_base_cannot_run", "tests/unit/verdict/test_fresh_reuse.py::test_committing_without_changing_content_keeps_it_fresh", "tests/unit/verdict/test_fresh_reuse.py::test_fresh_writes_no_file_whatever_it_answers", "tests/unit/verdict/test_fresh_reuse.py::test_fresh_writes_nothing", "tests/unit/verdict/test_fresh_reuse.py::test_mutmut_result_files_in_mutineers_package_keep_it_fresh", "tests/unit/verdict/test_fresh_reuse.py::test_no_mutation_never_stands_in_for_a_full_run", "tests/unit/verdict/test_fresh_reuse.py::test_no_reuse_always_runs", "tests/unit/verdict/test_fresh_reuse.py::test_no_state_is_stale", "tests/unit/verdict/test_fresh_reuse.py::test_stale_names_every_reason", "tests/unit/verdict/test_fresh_reuse.py::test_the_state_file_under_also_copy_keeps_it_fresh", "tests/unit/verdict/test_fresh_reuse.py::test_touching_mutants_keeps_it_fresh", "tests/unit/verdict/test_fresh_reuse.py::test_untracked_bytecode_keeps_it_fresh", "tests/unit/verdict/test_run_recheck_cli.py::test_a_run_against_another_base_is_reused_against_it", "tests/unit/verdict/test_run_recheck_cli.py::test_fresh_leaves_mutants_alone"]
+
+[[proposal]]
+id = "EXIT-002"
+statement = "However a command ends, `mutineer` exits with the README's code and keeps stdout clean: a usage error or an abort exits 4 with the reason on stderr, a Mutineer error exits with its own code (3 for the `recheck` round cap, 4 when Mutineer could not run) with its message on stderr, a command's own code and an explicit exit are kept, and with no arguments it shows the help and exits 0"
+seam = "mutineer.cli.main"
+tests = ["tests/unit/test_cli.py::test_every_way_a_command_ends_gives_an_exit_code", "tests/unit/test_cli.py::test_mutineer_errors_set_the_exit_code", "tests/unit/test_cli.py::test_no_arguments_shows_help", "tests/unit/test_cli.py::test_the_console_script_reads_the_command_line", "tests/unit/test_cli.py::test_usage_errors_exit_4"]

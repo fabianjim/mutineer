@@ -187,6 +187,24 @@ def test_strict_turns_warn_into_exit_1(project: Any, engine: FakeEngine) -> None
     assert main(["run", "--strict", "--format", "json"]) == 1
 
 
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("status", ["pass", "warn", "block"])
+def test_the_exit_code_follows_the_verdict(
+    project: Any, engine: FakeEngine, capsys: Any, status: str, strict: bool
+) -> None:
+    if status == "block":
+        project.write("tests/test_broken.py", BROKEN_TEST)
+    args = ["--no-mutation"] if status == "pass" else []
+    args += ["--strict"] if strict else []
+    capsys.readouterr()
+    code = main(["run", *args, "--format", "json"])
+    assert json.loads(capsys.readouterr().out)["status"] == status
+    assert code == {"pass": 0, "warn": 1 if strict else 0, "block": 2}[status]
+    code = main(["recheck", "--format", "json"])
+    assert json.loads(capsys.readouterr().out)["status"] == status
+    assert code == {"pass": 0, "warn": 0, "block": 2}[status]
+
+
 def test_deleting_a_rule_stops_the_run(project: Any, engine: FakeEngine, capsys: Any) -> None:
     project.write(".mutineer/rules.toml", "version = 1\n")
     assert main(["run"]) == 4
