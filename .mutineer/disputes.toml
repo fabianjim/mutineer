@@ -14,61 +14,6 @@ file = "src/mutineer/cli/run.py"
 line = 59
 
 [[dispute]]
-function = "mutineer.cli.run.x_run"
-original = "engine_run = make_engine().run(checked.diff, checked.rule_map, root)"
-mutated = "engine_run = make_engine().run(None, checked.rule_map, root)"
-rules = ["VERDICT-001", "VERDICT-002"]
-reason = "the seam doesn't reach this code: the VERDICT rule tests reach run() only through the CLI with a fake engine; the real engine gets these arguments in the slow end-to-end tests"
-status = "confirmed"
-response = "utf-8 is the guard; engine wiring is covered end to end"
-file = "src/mutineer/cli/run.py"
-line = 65
-
-[[dispute]]
-function = "mutineer.cli.run.x_run"
-original = "engine_run = make_engine().run(checked.diff, checked.rule_map, root)"
-mutated = "engine_run = make_engine().run(checked.diff, None, root)"
-rules = ["VERDICT-001", "VERDICT-002"]
-reason = "the seam doesn't reach this code: the VERDICT rule tests reach run() only through the CLI with a fake engine; the real engine gets these arguments in the slow end-to-end tests"
-status = "confirmed"
-response = "utf-8 is the guard; engine wiring is covered end to end"
-file = "src/mutineer/cli/run.py"
-line = 65
-
-[[dispute]]
-function = "mutineer.cli.run.x_run"
-original = "engine_run = make_engine().run(checked.diff, checked.rule_map, root)"
-mutated = "engine_run = make_engine().run(checked.diff, checked.rule_map, None)"
-rules = ["VERDICT-001", "VERDICT-002"]
-reason = "the seam doesn't reach this code: the VERDICT rule tests reach run() only through the CLI with a fake engine; the real engine gets these arguments in the slow end-to-end tests"
-status = "confirmed"
-response = "utf-8 is the guard; engine wiring is covered end to end"
-file = "src/mutineer/cli/run.py"
-line = 65
-
-[[dispute]]
-function = "mutineer.cli.run.x_run"
-original = "seam_reached=seam_reach(root),"
-mutated = "seam_reached=None,"
-rules = ["VERDICT-001", "VERDICT-002"]
-reason = "the seam doesn't reach this code: the VERDICT rule tests reach run() only through CLI wiring; seam_reach itself is tested through triage"
-status = "confirmed"
-response = "utf-8 is the guard; engine wiring is covered end to end"
-file = "src/mutineer/cli/run.py"
-line = 71
-
-[[dispute]]
-function = "mutineer.cli.run.x_run"
-original = "seam_reached=seam_reach(root),\n)"
-mutated = ")"
-rules = ["VERDICT-001", "VERDICT-002"]
-reason = "the seam doesn't reach this code: the VERDICT rule tests reach run() only through CLI wiring; seam_reach itself is tested through triage"
-status = "confirmed"
-response = "utf-8 is the guard; engine wiring is covered end to end"
-file = "src/mutineer/cli/run.py"
-line = 71
-
-[[dispute]]
 function = "mutineer.cli.run.x_static_checks"
 original = "_base_rules(root, diff.base, config), head_rules, rules_file=config.rules_file"
 mutated = "_base_rules(None, diff.base, config), head_rules, rules_file=config.rules_file"
@@ -107,26 +52,6 @@ reason = "root is Path.cwd() in both callers and git runs with cwd=None, the cur
 status = "confirmed"
 file = "src/mutineer/cli/run.py"
 line = 143
-
-[[dispute]]
-function = "mutineer.cli.run.x_static_checks"
-original = "tamper_findings = tamper.check(diff, root, head_rules, test_paths=test_paths)"
-mutated = "tamper_findings = tamper.check(diff, root, None, test_paths=test_paths)"
-rules = ["VERDICT-001", "VERDICT-002"]
-reason = "tamper.check accepts the head rules for its contract but never reads them (see its docstring)"
-status = "confirmed"
-file = "src/mutineer/cli/run.py"
-line = 144
-
-[[dispute]]
-function = "mutineer.cli.run.x_static_checks"
-original = "tamper_findings = tamper.check(diff, root, head_rules, test_paths=test_paths)"
-mutated = "tamper_findings = tamper.check(diff, root, test_paths=test_paths)"
-rules = ["VERDICT-001", "VERDICT-002"]
-reason = "tamper.check accepts the head rules for its contract but never reads them (see its docstring)"
-status = "confirmed"
-file = "src/mutineer/cli/run.py"
-line = 144
 
 [[dispute]]
 function = "mutineer.cli.run.x_static_checks"
@@ -350,77 +275,6 @@ file = "src/mutineer/triage.py"
 line = 257
 
 [[dispute]]
-function = "mutineer.triage.x__seam_reach"
-original = "tests = sorted(t for t in rule_tests if rule_id in rule_map.get(t, []))"
-mutated = "tests = sorted(t for t in rule_tests if rule_id in rule_map.get(t, None))"
-rules = ["TRIAGE-001", "TRIAGE-002"]
-reason = "rule_tests holds only tests whose rule_map entry is truthy, so get never falls back to its default"
-status = "confirmed"
-file = "src/mutineer/triage.py"
-line = 392
-
-[[dispute]]
-function = "mutineer.triage.x__seam_reach"
-original = "tests = sorted(t for t in rule_tests if rule_id in rule_map.get(t, []))"
-mutated = "tests = sorted(t for t in rule_tests if rule_id in rule_map.get(t, ))"
-rules = ["TRIAGE-001", "TRIAGE-002"]
-reason = "rule_tests holds only tests whose rule_map entry is truthy, so get never falls back to its default"
-status = "confirmed"
-file = "src/mutineer/triage.py"
-line = 392
-
-[[dispute]]
-function = "mutineer.seams.x_seam_reach"
-original = "source = (root / path).read_text(encoding=\"utf-8\")"
-mutated = "source = (root / path).read_text(encoding=None)"
-rules = ["TRIAGE-001"]
-reason = "encoding=None uses the locale encoding, which is UTF-8 where Mutineer runs and is tested (macOS, Linux, Python UTF-8 mode); no test environment here can observe it"
-status = "confirmed"
-response = "utf-8 is the guard; engine wiring is covered end to end"
-file = "src/mutineer/seams.py"
-line = 74
-
-[[dispute]]
-function = "mutineer.seams.x_seam_reach"
-original = "source = (root / path).read_text(encoding=\"utf-8\")"
-mutated = "source = (root / path).read_text(encoding=\"UTF-8\")"
-rules = ["TRIAGE-001"]
-reason = "UTF-8 and utf-8 name the same codec"
-status = "confirmed"
-file = "src/mutineer/seams.py"
-line = 74
-
-[[dispute]]
-function = "mutineer.seams.x_seam_reach"
-original = "trees[path] = ast.parse(source, filename=path)"
-mutated = "trees[path] = ast.parse(source, )"
-rules = ["TRIAGE-001"]
-reason = "the filename only appears in a SyntaxError, which is caught and turned into 'reaches'; nothing reads its message"
-status = "confirmed"
-file = "src/mutineer/seams.py"
-line = 75
-
-[[dispute]]
-function = "mutineer.seams.x_seam_reach"
-original = "name = seam.rsplit(\".\", 1)[-1]"
-mutated = "name = seam.rsplit(\".\", )[-1]"
-rules = ["TRIAGE-001"]
-reason = "the last element of rsplit is the same with or without maxsplit 1"
-status = "confirmed"
-file = "src/mutineer/seams.py"
-line = 101
-
-[[dispute]]
-function = "mutineer.seams.x_seam_reach"
-original = "name = seam.rsplit(\".\", 1)[-1]"
-mutated = "name = seam.rsplit(\".\", 2)[-1]"
-rules = ["TRIAGE-001"]
-reason = "the last element of rsplit is the same with maxsplit 1 or 2"
-status = "confirmed"
-file = "src/mutineer/seams.py"
-line = 101
-
-[[dispute]]
 function = "mutineer.checks.tamper.x_check"
 original = "and f.status != \"deleted\""
 mutated = "and f.status != \"XXdeletedXX\""
@@ -559,45 +413,3 @@ reason = "any new dir inside the private temp dir is an empty cache outside the 
 status = "confirmed"
 file = "src/mutineer/rules.py"
 line = 256
-
-[[dispute]]
-function = "mutineer.rules.x_collect"
-original = "rule_map=_parse_rule_map(out_path.read_text(encoding=\"utf-8\")),"
-mutated = "rule_map=_parse_rule_map(out_path.read_text(encoding=\"UTF-8\")),"
-rules = ["REUSE-001"]
-reason = "UTF-8 and utf-8 name the same codec"
-status = "confirmed"
-file = "src/mutineer/rules.py"
-line = 279
-
-[[dispute]]
-function = "mutineer.rules.x_collect"
-original = "node_ids=_parse_node_ids(ids_path.read_text(encoding=\"utf-8\")),"
-mutated = "node_ids=_parse_node_ids(ids_path.read_text(encoding=\"UTF-8\")),"
-rules = ["REUSE-001"]
-reason = "UTF-8 and utf-8 name the same codec"
-status = "confirmed"
-file = "src/mutineer/rules.py"
-line = 280
-
-[[dispute]]
-function = "mutineer.rules.x_collect"
-original = "rule_map=_parse_rule_map(out_path.read_text(encoding=\"utf-8\")),"
-mutated = "rule_map=_parse_rule_map(out_path.read_text(encoding=None)),"
-rules = ["REUSE-001"]
-reason = "the plugin writes these files as UTF-8 and every locale Mutineer runs under here decodes them as UTF-8; it differs only on a non-UTF-8 locale with non-ASCII test ids, which a test can't set in-process"
-status = "rejected"
-response = "read the JSON as bytes so the locale can't matter"
-file = "src/mutineer/rules.py"
-line = 279
-
-[[dispute]]
-function = "mutineer.rules.x_collect"
-original = "node_ids=_parse_node_ids(ids_path.read_text(encoding=\"utf-8\")),"
-mutated = "node_ids=_parse_node_ids(ids_path.read_text(encoding=None)),"
-rules = ["REUSE-001"]
-reason = "the plugin writes these files as UTF-8 and every locale Mutineer runs under here decodes them as UTF-8; it differs only on a non-UTF-8 locale with non-ASCII test ids, which a test can't set in-process"
-status = "rejected"
-response = "read the JSON as bytes so the locale can't matter"
-file = "src/mutineer/rules.py"
-line = 280
