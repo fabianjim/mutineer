@@ -336,13 +336,16 @@ def _suite_is_broken(proc: subprocess.CompletedProcess[str]) -> bool:
     Exit 1 or 2 is a collection error in a test module (syntax, import, unknown marker
     under ``--strict-markers``). pytest also exits 4 for a ``conftest.py`` that fails to
     import, the same code as a bad option or a missing plugin, so that case is told apart
-    by pytest's message.
+    by pytest's message. A plugin that can't be imported (``-p``, ``addopts`` or a
+    conftest's ``pytest_plugins``) is a setup problem, but pytest before 9.2 exits 1 for
+    it, with a traceback instead of an error line, so it too is told apart by its message.
     """
+    output = proc.stdout + proc.stderr
+    if proc.returncode == 1 and "Error importing plugin" in output:
+        return False
     if proc.returncode in (1, 2):
         return True
-    return proc.returncode == 4 and "ImportError while loading conftest" in (
-        proc.stdout + proc.stderr
-    )
+    return proc.returncode == 4 and "ImportError while loading conftest" in output
 
 
 def _output_tail(proc: subprocess.CompletedProcess[str]) -> str:

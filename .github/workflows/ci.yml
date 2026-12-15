@@ -39,6 +39,23 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest -n auto -m "not slow"
 
+  unit-lowest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+      - run: uv sync --locked
+      - name: install the lowest pytest and mutmut pyproject.toml allows
+        run: |
+          uv pip compile pyproject.toml --resolution lowest-direct --no-header --no-annotate \
+            | grep -E '^(pytest|mutmut)==' > "$RUNNER_TEMP/lowest.txt"
+          cat "$RUNNER_TEMP/lowest.txt"
+          test "$(wc -l < "$RUNNER_TEMP/lowest.txt")" -eq 2
+          uv pip install -r "$RUNNER_TEMP/lowest.txt"
+      - run: uv run --no-sync pytest -n auto -m "not slow"
+
   e2e:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
