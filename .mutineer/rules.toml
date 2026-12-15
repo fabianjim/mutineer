@@ -47,3 +47,43 @@ seam = "mutineer.engine.mutmut_engine.MutmutEngine.run"
 id = "REUSE-001"
 statement = "mutineer run shows the stored verdict again exactly when nothing that verdict depends on has changed since that run, and runs for real otherwise"
 seam = "mutineer.cli.run.run"
+
+[[rule]]
+id = "HOOK-001"
+statement = "`hook stop` always exits 0 with exactly one JSON object on stdout, and sends the agent back only when the agent report has a `next_command`: never on `stop_hook_active`, unreadable input, findings only a human can act on, or its own error"
+seam = "mutineer.cli.hook.stop"
+
+[[rule]]
+id = "HOOK-002"
+statement = "Once the agent's survivors have had `max_rounds` rounds, `hook stop` lets the agent stop and tells a human to review, whatever mix of `run`, `recheck` and `hook stop` came before"
+seam = "mutineer.cli.hook.stop"
+
+[[rule]]
+id = "ROUNDS-001"
+statement = "`recheck` exits 3 and reruns nothing once the agent's survivors have had `max_rounds` rounds, and adds a round only when it reruns survivors"
+seam = "mutineer.cli.recheck.recheck"
+
+[[rule]]
+id = "ROUNDS-002"
+statement = "`run` never resets the round count while one of its survivors or open disputes is a stored one, compared by syntax tree; only new survivors start a new count"
+seam = "mutineer.cli.run.run"
+
+[[rule]]
+id = "INIT-001"
+statement = "`init` never overwrites: an existing rules file, skill or agent config it can't merge into is left byte for byte, it only adds what is missing, and a second run changes nothing"
+seam = "mutineer.cli.init.init"
+
+[[rule]]
+id = "EXIT-001"
+statement = "`run` exits 0 on pass or warn, 1 on warn with `--strict`, and 2 on block; `recheck` exits 0 on pass or warn and 2 on block"
+seam = "mutineer.verdict.exit_code"
+
+[[rule]]
+id = "FRESH-001"
+statement = "`fresh` exits 0 exactly when `run` with the same options would reuse the last verdict, otherwise exits 1 with one `stale:` line naming every reason, and writes no file"
+seam = "mutineer.cli.fresh.fresh"
+
+[[rule]]
+id = "EXIT-002"
+statement = "However a command ends, `mutineer` exits with the README's code and keeps stdout clean: a usage error or an abort exits 4 with the reason on stderr, a Mutineer error exits with its own code (3 for the `recheck` round cap, 4 when Mutineer could not run) with its message on stderr, a command's own code and an explicit exit are kept, and with no arguments it shows the help and exits 0"
+seam = "mutineer.cli.main"

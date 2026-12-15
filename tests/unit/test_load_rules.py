@@ -49,6 +49,14 @@ def test_mutineers_own_rules_file_is_valid():
         "ENGINE-001",
         "ENGINE-002",
         "REUSE-001",
+        "HOOK-001",
+        "HOOK-002",
+        "ROUNDS-001",
+        "ROUNDS-002",
+        "INIT-001",
+        "EXIT-001",
+        "FRESH-001",
+        "EXIT-002",
     ]
 
 

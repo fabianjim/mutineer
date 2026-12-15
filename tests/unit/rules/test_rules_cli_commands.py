@@ -114,6 +114,7 @@ def test_init_names_the_next_step(tmp_path, monkeypatch, capsys):
     assert "mutineer rules propose" in RULES_TEMPLATE
 
 
+@pytest.mark.rule("INIT-001")
 def test_init_never_overwrites_and_only_appends_missing_entries(tmp_path, monkeypatch):
     (tmp_path / ".mutineer").mkdir()
     (tmp_path / ".mutineer/rules.toml").write_text("version = 1  # mine\n")
@@ -124,6 +125,7 @@ def test_init_never_overwrites_and_only_appends_missing_entries(tmp_path, monkey
     assert (tmp_path / ".gitignore").read_text() == ".venv/\n/mutants\n.mutineer/last-run.json\n"
 
 
+@pytest.mark.rule("INIT-001")
 def test_init_twice_changes_nothing(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert main(["init"]) == 0

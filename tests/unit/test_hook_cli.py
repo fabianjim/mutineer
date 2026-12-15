@@ -222,6 +222,7 @@ def blocked_report(answer: dict[str, Any]) -> dict[str, Any]:
     return json.loads(rest)  # type: ignore[no-any-return]
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 @pytest.mark.parametrize("stdin", ["", "not json", "[1, 2]", '"text"'])
 def test_input_that_is_not_a_json_object_lets_the_agent_stop(
@@ -233,6 +234,7 @@ def test_input_that_is_not_a_json_object_lets_the_agent_stop(
     assert "not a JSON object" in answer["systemMessage"]
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_turn_already_continued_by_the_hook_may_stop(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -243,6 +245,7 @@ def test_a_turn_already_continued_by_the_hook_may_stop(
     assert state.load(project.path) is None
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_rule_survivors_send_the_agent_back(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -257,6 +260,7 @@ def test_rule_survivors_send_the_agent_back(
     assert saved is not None and saved.survivor_names == [f"{FN}__mutmut_1"]
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_broken_suite_sends_the_agent_back(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -268,6 +272,7 @@ def test_a_broken_suite_sends_the_agent_back(
     assert report["next_command"] == "mutineer run --format agent"
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_an_unchanged_tree_runs_nothing(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -278,6 +283,7 @@ def test_an_unchanged_tree_runs_nothing(
     assert hook(monkeypatch, capsys, agent, payload(agent, project.path)) == {}
 
 
+@pytest.mark.rule("HOOK-002")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_the_recheck_cap_hands_over_to_a_human(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -295,6 +301,7 @@ def test_the_recheck_cap_hands_over_to_a_human(
     assert "a human should review" in answer["systemMessage"]
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_block_only_a_human_can_lift_lets_the_agent_stop(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -307,6 +314,7 @@ def test_a_block_only_a_human_can_lift_lets_the_agent_stop(
     assert "for a human" in answer["systemMessage"]
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_pass_lets_the_agent_stop(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -319,6 +327,7 @@ def test_a_pass_lets_the_agent_stop(
     }
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_warn_with_only_human_findings_lets_the_agent_stop(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -333,6 +342,7 @@ def test_a_warn_with_only_human_findings_lets_the_agent_stop(
     )
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_deleted_rule_lets_the_agent_stop(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -344,6 +354,7 @@ def test_a_deleted_rule_lets_the_agent_stop(
     assert "retire DBL-001 instead of deleting it" in answer["systemMessage"]
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_outside_a_git_repository_lets_the_agent_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -357,6 +368,7 @@ def test_outside_a_git_repository_lets_the_agent_stop(
     assert answer["systemMessage"].startswith("Mutineer could not run: no 'main' or 'master'")
 
 
+@pytest.mark.rule("HOOK-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_an_unexpected_error_lets_the_agent_stop(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, agent: str
@@ -369,6 +381,7 @@ def test_an_unexpected_error_lets_the_agent_stop(
     assert answer == {"systemMessage": "Mutineer failed: RuntimeError: boom"}
 
 
+@pytest.mark.rule("HOOK-001")
 def test_claude_prefers_its_project_dir(
     project: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
@@ -380,6 +393,7 @@ def test_claude_prefers_its_project_dir(
     blocked_report(hook(monkeypatch, capsys, "claude", payload("claude", elsewhere)))
 
 
+@pytest.mark.rule("HOOK-001")
 def test_codex_runs_in_the_session_cwd_from_a_subdirectory(
     project: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
@@ -399,6 +413,7 @@ class NoisyEngine(Engine):
         return super().run(diff, rule_map, root, seams=seams)
 
 
+@pytest.mark.rule("HOOK-001")
 def test_nothing_but_the_answer_reaches_stdout(
     project: Any, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -419,6 +434,9 @@ STEPS = [
 ]
 
 
+@pytest.mark.rule("ROUNDS-002")
+@pytest.mark.rule("ROUNDS-001")
+@pytest.mark.rule("HOOK-002")
 @pytest.mark.parametrize("steps", STEPS)
 def test_survivors_no_test_kills_reach_a_human_whatever_the_agent_runs(
     project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, steps: list[str]

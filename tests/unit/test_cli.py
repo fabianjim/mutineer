@@ -16,6 +16,7 @@ def test_help_lists_every_command(capsys):
         assert command in out
 
 
+@pytest.mark.rule("EXIT-002")
 def test_no_arguments_shows_help(capsys):
     assert main([]) == 0
     assert "run" in capsys.readouterr().out
@@ -26,6 +27,7 @@ def test_version(capsys):
     assert __version__ in capsys.readouterr().out
 
 
+@pytest.mark.rule("EXIT-002")
 @pytest.mark.parametrize(
     ("argv", "says"),
     [
@@ -53,6 +55,7 @@ def test_error_exit_codes():
     assert NeedsHumanError.exit_code == 3
 
 
+@pytest.mark.rule("EXIT-002")
 def test_mutineer_errors_set_the_exit_code(monkeypatch, capsys):
     import mutineer.cli as cli
 
@@ -65,6 +68,7 @@ def test_mutineer_errors_set_the_exit_code(monkeypatch, capsys):
     assert "round cap reached" in capsys.readouterr().err
 
 
+@pytest.mark.rule("EXIT-002")
 @pytest.mark.parametrize(
     ("ending", "code", "err"),
     [
@@ -94,6 +98,7 @@ def test_every_way_a_command_ends_gives_an_exit_code(monkeypatch, capsys, ending
     assert err in captured.err if err else captured.err == ""
 
 
+@pytest.mark.rule("EXIT-002")
 def test_the_console_script_reads_the_command_line(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["mutineer", "bogus"])
     assert main() == 4

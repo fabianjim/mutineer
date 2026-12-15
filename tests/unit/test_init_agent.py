@@ -61,6 +61,7 @@ def test_claude_does_not_report_the_codex_note(repo, capsys):
     assert "/hooks" not in capsys.readouterr().out
 
 
+@pytest.mark.rule("INIT-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_existing_config_keeps_every_other_key_event_and_hook(repo, agent):
     other_stop = _entry("./my-stop.sh")
@@ -89,6 +90,7 @@ def test_existing_config_keeps_every_other_key_event_and_hook(repo, agent):
     assert path.read_text() == json.dumps(merged, indent=2) + "\n"
 
 
+@pytest.mark.rule("INIT-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_second_run_changes_no_byte_and_says_already_present(repo, agent, capsys):
     assert main(["init", "--agent", agent]) == 0
@@ -101,6 +103,7 @@ def test_second_run_changes_no_byte_and_says_already_present(repo, agent, capsys
     assert f"{SKILL_PATH[agent]} is up to date." in out
 
 
+@pytest.mark.rule("INIT-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_any_mutineer_stop_hook_counts_as_present(repo, agent):
     path = repo / HOOKS_PATH[agent]
@@ -119,6 +122,7 @@ def test_uv_lock_makes_the_hook_use_uv_run(repo, agent):
     assert stop == [_entry(f"uv run --no-sync mutineer hook stop --agent {agent}")]
 
 
+@pytest.mark.rule("INIT-001")
 @pytest.mark.parametrize("agent", AGENTS)
 @pytest.mark.parametrize("content", ["{not json", "[]", '{"hooks": []}', '{"hooks": {"Stop": {}}}'])
 def test_unmergeable_config_is_left_unchanged_and_exits_4(repo, agent, content, capsys):
@@ -134,6 +138,7 @@ def test_unmergeable_config_is_left_unchanged_and_exits_4(repo, agent, content, 
     assert f"mutineer hook stop --agent {agent}" in captured.err
 
 
+@pytest.mark.rule("INIT-001")
 def test_failure_for_one_agent_still_installs_the_other(repo):
     (repo / ".claude").mkdir()
     (repo / ".claude/settings.json").write_text("{")
@@ -143,6 +148,7 @@ def test_failure_for_one_agent_still_installs_the_other(repo):
     assert (repo / HOOKS_PATH["codex"]).exists()
 
 
+@pytest.mark.rule("INIT-001")
 @pytest.mark.parametrize("agent", AGENTS)
 def test_different_skill_is_left_unchanged(repo, agent, capsys):
     path = repo / SKILL_PATH[agent]
@@ -162,6 +168,7 @@ def test_repeated_agent_installs_both(repo):
         assert (repo / HOOKS_PATH[agent]).exists()
 
 
+@pytest.mark.rule("INIT-001")
 def test_codex_with_hooks_table_in_config_toml_appends_toml(repo, capsys):
     config = repo / ".codex/config.toml"
     config.parent.mkdir()
@@ -186,6 +193,7 @@ def test_codex_with_hooks_table_in_config_toml_appends_toml(repo, capsys):
     assert _snapshot(repo) == snapshot
 
 
+@pytest.mark.rule("INIT-001")
 def test_codex_config_toml_without_hooks_uses_json(repo):
     config = repo / ".codex/config.toml"
     config.parent.mkdir()
@@ -196,6 +204,7 @@ def test_codex_config_toml_without_hooks_uses_json(repo):
     assert stop == [_entry("mutineer hook stop --agent codex")]
 
 
+@pytest.mark.rule("INIT-001")
 @pytest.mark.parametrize(
     "content",
     [
@@ -217,6 +226,7 @@ def test_codex_toml_that_cant_take_the_hook_is_left_unchanged(repo, content, cap
     assert "[[hooks.Stop.hooks]]" in err
 
 
+@pytest.mark.rule("INIT-001")
 def test_codex_hook_already_in_json_is_not_added_to_toml(repo):
     (repo / ".codex").mkdir()
     (repo / ".codex/hooks.json").write_text(
@@ -229,6 +239,7 @@ def test_codex_hook_already_in_json_is_not_added_to_toml(repo):
     assert (repo / ".codex/config.toml").read_text() == "[hooks]\n"
 
 
+@pytest.mark.rule("INIT-001")
 def test_init_without_agent_writes_only_rules_and_gitignore(repo):
     assert main(["init"]) == 0
     written = {p.relative_to(repo).as_posix() for p in _snapshot(repo)}

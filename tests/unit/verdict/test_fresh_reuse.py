@@ -120,6 +120,7 @@ def ran(project: Any, capsys: pytest.CaptureFixture[str]) -> Any:
     return project
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_an_edited_tracked_file(ran: Any, capsys: Any) -> None:
     ran.write("src/pkg/mod.py", "def double(x):\n    return 2 * x\n")
@@ -129,6 +130,7 @@ def test_an_edited_tracked_file(ran: Any, capsys: Any) -> None:
     assert "worktree" in out and "src/pkg/mod.py" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_an_edited_file_the_diff_had_not_touched(ran: Any, capsys: Any) -> None:
     ran.write("src/pkg/__init__.py", "X = 1\n")
@@ -136,6 +138,7 @@ def test_an_edited_file_the_diff_had_not_touched(ran: Any, capsys: Any) -> None:
     assert code == 1 and "src/pkg/__init__.py" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_new_untracked_file(ran: Any, capsys: Any) -> None:
     ran.write("notes.txt", "hello\n")
@@ -143,6 +146,7 @@ def test_a_new_untracked_file(ran: Any, capsys: Any) -> None:
     assert code == 1 and "worktree" in out and "notes.txt" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_deleted_file(ran: Any, capsys: Any) -> None:
     (ran.path / "tests/data.txt").unlink()
@@ -150,6 +154,7 @@ def test_a_deleted_file(ran: Any, capsys: Any) -> None:
     assert code == 1 and "tests/data.txt" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_ignored_file_under_a_test_path(ran: Any, capsys: Any) -> None:
     ran.write("tests/fixture.gen", "one\n")
@@ -162,6 +167,7 @@ def test_a_changed_ignored_file_under_a_test_path(ran: Any, capsys: Any) -> None
     assert "worktree" not in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_ignored_file_under_a_source_path(ran: Any, capsys: Any) -> None:
     ran.write("src/pkg/table.gen", "one\n")
@@ -169,6 +175,7 @@ def test_a_changed_ignored_file_under_a_source_path(ran: Any, capsys: Any) -> No
     assert code == 1 and "files read" in out and "src/pkg/table.gen" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_conftest_above_a_project_in_a_subdirectory(
     git_repo: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any
@@ -191,6 +198,7 @@ def test_a_conftest_above_a_project_in_a_subdirectory(
     assert code == 1 and "worktree" in out and "conftest.py" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_rebase_onto_a_new_base_commit(ran: Any, capsys: Any) -> None:
     ran.commit("work")
@@ -206,6 +214,7 @@ def test_a_rebase_onto_a_new_base_commit(ran: Any, capsys: Any) -> None:
     assert code == 1 and "merge-base" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_ledger_file(ran: Any, capsys: Any) -> None:
     ran.write(".mutineer/answers.toml", "version = 1\n")
@@ -213,6 +222,7 @@ def test_a_changed_ledger_file(ran: Any, capsys: Any) -> None:
     assert code == 1 and ".mutineer/answers.toml" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_ignored_ledger_file(ran: Any, capsys: Any) -> None:
     ran.write(".gitignore", GITIGNORE + ".mutineer/disputes.toml\n")
@@ -223,6 +233,7 @@ def test_a_changed_ignored_ledger_file(ran: Any, capsys: Any) -> None:
     assert code == 1 and "files read" in out and ".mutineer/disputes.toml" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_config(ran: Any, capsys: Any) -> None:
     ran.write("pyproject.toml", PYPROJECT + "\n[tool.mutineer]\nmax_rounds = 5\n")
@@ -230,6 +241,7 @@ def test_a_changed_config(ran: Any, capsys: Any) -> None:
     assert code == 1 and "config" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_python(ran: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "version", sys.version + " (patched)")
@@ -237,6 +249,7 @@ def test_a_changed_python(ran: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch
     assert code == 1 and "python" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_installed_distribution(
     project: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -255,6 +268,7 @@ def test_a_changed_installed_distribution(
     assert code == 1 and "python" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_block_is_never_reused_across_a_changed_mutineer(
     project: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -282,6 +296,7 @@ def test_a_block_is_never_reused_across_a_changed_mutineer(
     assert code == 1 and "python" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_mutmut_result_files_in_mutineers_package_keep_it_fresh(
     project: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -301,6 +316,7 @@ def test_mutmut_result_files_in_mutineers_package_keep_it_fresh(
     assert fresh(capsys, "--no-mutation") == (0, "fresh\n")
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_changed_environment_variable(
     ran: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch
@@ -310,6 +326,7 @@ def test_a_changed_environment_variable(
     assert code == 1 and "environment" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_no_mutation_never_stands_in_for_a_full_run(
     project: Any, engine: EmptyEngine, capsys: Any
@@ -324,11 +341,13 @@ def test_no_mutation_never_stands_in_for_a_full_run(
     assert code == 1 and "mode" in out
 
 
+@pytest.mark.rule("FRESH-001")
 def test_no_state_is_stale(project: Any, capsys: Any) -> None:
     code, out = fresh(capsys, "--no-mutation")
     assert code == 1 and out.startswith("stale:")
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.parametrize(
     ("before", "reasons"),
     [
@@ -362,10 +381,12 @@ def test_stale_names_every_reason(
         assert reasons[0] in out
 
 
+@pytest.mark.rule("FRESH-001")
 def test_an_unknown_base_cannot_run(project: Any, capsys: Any) -> None:
     assert main(["fresh", "--base", "nope"]) == 4
 
 
+@pytest.mark.rule("FRESH-001")
 def test_fresh_writes_nothing(ran: Any, capsys: Any) -> None:
     before = (ran.path / state.STATE_FILE).read_bytes()
     ran.write("src/pkg/mod.py", "def double(x):\n    return 2 * x\n")
@@ -383,6 +404,7 @@ def _tree(root: Path) -> dict[str, bytes | None]:
     }
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.parametrize("answer", ["fresh", "stale", "no state", "unknown base"])
 def test_fresh_writes_no_file_whatever_it_answers(project: Any, capsys: Any, answer: str) -> None:
     if answer != "no state":
@@ -396,12 +418,14 @@ def test_fresh_writes_no_file_whatever_it_answers(project: Any, capsys: Any, ans
     assert _tree(project.path) == before
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_committing_without_changing_content_keeps_it_fresh(ran: Any, capsys: Any) -> None:
     ran.commit("work")
     assert fresh(capsys, "--no-mutation") == (0, "fresh\n")
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_touching_mutants_keeps_it_fresh(ran: Any, capsys: Any) -> None:
     ran.write("mutants/src/pkg/mod.py", "junk\n")
@@ -409,6 +433,7 @@ def test_touching_mutants_keeps_it_fresh(ran: Any, capsys: Any) -> None:
     assert fresh(capsys, "--no-mutation") == (0, "fresh\n")
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_the_state_file_under_also_copy_keeps_it_fresh(project: Any, capsys: Any) -> None:
     project.write(
@@ -419,6 +444,7 @@ def test_the_state_file_under_also_copy_keeps_it_fresh(project: Any, capsys: Any
     assert fresh(capsys, "--no-mutation") == (0, "fresh\n")
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_untracked_bytecode_keeps_it_fresh(project: Any, capsys: Any) -> None:
     # a project that doesn't ignore bytecode: Python writes it next to the sources, and the
@@ -436,6 +462,7 @@ def test_untracked_bytecode_keeps_it_fresh(project: Any, capsys: Any) -> None:
     assert code == 1 and "src/pkg/mod_gen.py" in out
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_reused_run_renders_with_the_current_format(
     ran: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -457,6 +484,7 @@ def test_a_reused_run_renders_with_the_current_format(
     assert fresh(capsys, "--no-mutation") == (0, "fresh\n")
 
 
+@pytest.mark.rule("FRESH-001")
 def test_a_reused_run_keeps_the_new_base_name(ran: Any, capsys: Any) -> None:
     ran.git("branch", "trunk", "main")
     run_no_mutation(capsys, "--base", "trunk")
@@ -465,6 +493,7 @@ def test_a_reused_run_keeps_the_new_base_name(ran: Any, capsys: Any) -> None:
     assert fresh(capsys, "--no-mutation", "--base", "trunk") == (0, "fresh\n")
 
 
+@pytest.mark.rule("FRESH-001")
 def test_no_reuse_always_runs(ran: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = 0
     collect = run_cmd.collect_rule_map
@@ -480,6 +509,7 @@ def test_no_reuse_always_runs(ran: Any, capsys: Any, monkeypatch: pytest.MonkeyP
     assert fresh(capsys, "--no-mutation") == (0, "fresh\n")
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_an_edit_during_the_run_stores_no_fingerprint(
     project: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch

@@ -183,10 +183,12 @@ def test_output_file_leaves_stdout_empty(
     assert target.read_text().startswith("## Mutineer: WARN")
 
 
+@pytest.mark.rule("EXIT-001")
 def test_strict_turns_warn_into_exit_1(project: Any, engine: FakeEngine) -> None:
     assert main(["run", "--strict", "--format", "json"]) == 1
 
 
+@pytest.mark.rule("EXIT-001")
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("status", ["pass", "warn", "block"])
 def test_the_exit_code_follows_the_verdict(
@@ -217,6 +219,7 @@ def test_recheck_without_a_run(project: Any, engine: FakeEngine, capsys: Any) ->
     assert "run `mutineer run` first" in capsys.readouterr().err
 
 
+@pytest.mark.rule("ROUNDS-001")
 def test_recheck_reruns_survivors_and_keeps_the_denominator(
     project: Any, engine: FakeEngine, capsys: Any
 ) -> None:
@@ -233,6 +236,7 @@ def test_recheck_reruns_survivors_and_keeps_the_denominator(
     assert (saved.rounds, saved.survivor_names) == (1, [f"{FN}__mutmut_2"])
 
 
+@pytest.mark.rule("ROUNDS-001")
 def test_recheck_round_cap_needs_a_human(project: Any, engine: FakeEngine, capsys: Any) -> None:
     main(["run"])
     assert [main(["recheck", "--max-rounds", "2"]) for _ in range(2)] == [0, 0]
@@ -242,6 +246,7 @@ def test_recheck_round_cap_needs_a_human(project: Any, engine: FakeEngine, capsy
     assert len(engine.reruns) == 2
 
 
+@pytest.mark.rule("ROUNDS-001")
 def test_recheck_cap_comes_from_config(project: Any, engine: FakeEngine) -> None:
     pyproject = project.path / "pyproject.toml"
     pyproject.write_text(pyproject.read_text() + "\n[tool.mutineer]\nmax_rounds = 1\n")
@@ -298,6 +303,7 @@ def test_merge_keeps_the_stored_rule_owners() -> None:
 BROKEN_TEST = "def test_broken(:\n    pass\n"
 
 
+@pytest.mark.rule("EXIT-001")
 @pytest.mark.rule("VERDICT-002")
 @pytest.mark.parametrize("extra", [[], ["--no-mutation"]])
 def test_a_suite_that_cannot_be_collected_blocks(
@@ -527,6 +533,7 @@ def test_recheck_skips_an_open_disputed_mutant(
     assert (saved.rounds, saved.survivor_names) == (1, [])
 
 
+@pytest.mark.rule("ROUNDS-001")
 def test_recheck_with_only_disputed_survivors_retriages_for_free(
     project: Any, engine: FakeEngine, capsys: Any
 ) -> None:
@@ -687,6 +694,7 @@ def test_a_recheck_that_stops_early_removes_a_leftover_mutants(
     assert not (project.path / "mutants").exists()
 
 
+@pytest.mark.rule("FRESH-001")
 def test_fresh_leaves_mutants_alone(project: Any, engine: FakeEngine) -> None:
     main(["run", "--format", "json"])
     _plant_mutants(project.path)
@@ -792,6 +800,7 @@ def test_run_and_recheck_give_the_engine_the_seams_of_the_rules(
     assert fake.seams == [{"DBL-001": "pkg.mod.double"}] * 2
 
 
+@pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
 def test_a_run_against_another_base_is_reused_against_it(
     project: Any, engine: FakeEngine, capsys: Any
@@ -866,6 +875,7 @@ def _two_rechecks(project: Any) -> None:
     assert _rounds(project) == 2
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_a_run_facing_the_same_survivors_keeps_the_round_count(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -877,6 +887,7 @@ def test_a_run_facing_the_same_survivors_keeps_the_round_count(
     assert main(["recheck"]) == 3
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_a_second_run_facing_the_same_survivors_counts_a_round(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -889,6 +900,7 @@ def test_a_second_run_facing_the_same_survivors_counts_a_round(
     assert (text_engine.runs, _rounds(project)) == (2, 1)
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_a_run_where_one_survivor_is_left_keeps_the_count(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -900,6 +912,7 @@ def test_a_run_where_one_survivor_is_left_keeps_the_count(
     assert _rounds(project) == 2
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_changed_code_with_different_survivors_starts_a_new_count(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -932,6 +945,7 @@ FORMATTING = [
 ]
 
 
+@pytest.mark.rule("ROUNDS-002")
 @pytest.mark.parametrize(("before", "after"), FORMATTING)
 def test_a_formatting_change_keeps_the_count(
     project: Any, text_engine: TextEngine, before: tuple[str, str], after: tuple[str, str]
@@ -945,6 +959,7 @@ def test_a_formatting_change_keeps_the_count(
     assert _rounds(project) == 2
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_runs_without_mutation_keep_the_count(project: Any, text_engine: TextEngine) -> None:
     _two_rechecks(project)
     assert main(["run", "--no-mutation", "--format", "json"]) == 0
@@ -953,6 +968,7 @@ def test_runs_without_mutation_keep_the_count(project: Any, text_engine: TextEng
     assert (text_engine.runs, _rounds(project)) == (2, 2)
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_a_broken_suite_keeps_the_count(project: Any, text_engine: TextEngine) -> None:
     _two_rechecks(project)
     project.write("tests/test_broken.py", BROKEN_TEST)
@@ -962,6 +978,7 @@ def test_a_broken_suite_keeps_the_count(project: Any, text_engine: TextEngine) -
     assert _rounds(project) == 2
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_disputing_every_survivor_keeps_the_count(project: Any, text_engine: TextEngine) -> None:
     _two_rechecks(project)
     _write_disputes(project, _dispute(1), _dispute(2))
@@ -972,6 +989,7 @@ def test_disputing_every_survivor_keeps_the_count(project: Any, text_engine: Tex
     assert (text_engine.runs, _rounds(project)) == (3, 3)
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_a_state_file_from_before_the_survivor_keys_keeps_the_count(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -985,6 +1003,7 @@ def test_a_state_file_from_before_the_survivor_keys_keeps_the_count(
     assert _rounds(project) == 2
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_a_first_run_without_mutation_spends_no_round(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -994,6 +1013,7 @@ def test_a_first_run_without_mutation_spends_no_round(
     assert _rounds(project) == 0
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_renumbered_survivors_with_the_same_text_keep_the_count(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -1004,6 +1024,7 @@ def test_renumbered_survivors_with_the_same_text_keep_the_count(
     assert _rounds(project) == 2
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_survivors_now_caught_only_by_implementation_tests_start_a_new_count(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -1020,6 +1041,7 @@ def test_survivors_now_caught_only_by_implementation_tests_start_a_new_count(
     assert saved.rounds == 0
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_survivors_under_a_confirmed_dispute_start_a_new_count(
     project: Any, text_engine: TextEngine
 ) -> None:
@@ -1031,6 +1053,7 @@ def test_survivors_under_a_confirmed_dispute_start_a_new_count(
     assert _rounds(project) == 0
 
 
+@pytest.mark.rule("ROUNDS-002")
 def test_a_survivor_a_recheck_killed_doesnt_keep_the_count(
     project: Any, text_engine: TextEngine
 ) -> None:
