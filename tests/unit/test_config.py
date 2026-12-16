@@ -59,3 +59,25 @@ def test_mutineers_own_config_loads():
 
     cfg = load_config(Path(__file__).parents[2])
     assert cfg.rules_file == ".mutineer/rules.toml"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("", "skip"), ('unrunnable_tests = "skip"', "skip"), ('unrunnable_tests = "stop"', "stop")],
+    ids=["missing", "skip", "stop"],
+)
+def test_unrunnable_tests_defaults_to_skip(tmp_path, body, expected):
+    (tmp_path / "pyproject.toml").write_text(f"[tool.mutineer]\n{body}\n")
+    assert load_config(tmp_path).unrunnable_tests == expected
+
+
+def test_an_unknown_unrunnable_tests_value_exits_4_naming_the_allowed_ones(
+    tmp_path, monkeypatch, capsys
+):
+    from mutineer.cli import main
+
+    (tmp_path / "pyproject.toml").write_text('[tool.mutineer]\nunrunnable_tests = "ignore"\n')
+    monkeypatch.chdir(tmp_path)
+    assert main(["run"]) == 4
+    err = capsys.readouterr().err
+    assert "unrunnable_tests" in err and "'skip'" in err and "'stop'" in err

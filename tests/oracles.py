@@ -30,7 +30,10 @@ Corpus-only oracles (``CORPUS_ORACLES``), for a repo configured to run, as in
 - ``survivor_survives_in_source``: one reported survivor (a ``survivor_rule``, else a
   survived mutant of a ``survivor_unowned``), written into its source file, still passes
   the tests the finding names (its owning rule tests, or the covering tests); the file is
-  restored after. Only single-line mutations with a known line are tried.
+  restored after. Only single-line mutations with a known line are tried. A test whose
+  parametrize ids change between imports is named by the id Mutineer's rule-map collection
+  gave it, which plain pytest in a new process may not find: a named id that a collection
+  with the mutation in place doesn't list is run by its function node id, every case.
 
 ``check`` returns every violation, ``assert_holds`` raises one ``AssertionError`` naming
 each broken oracle.
@@ -58,6 +61,7 @@ from typer.core import TyperGroup
 
 from mutineer.cli import app
 from mutineer.engine._launch import POLLUTED_KILLS, STALE_IDS, TEST_POLLUTION
+from mutineer.ledger import strip_params
 
 SHELL_OPERATORS = frozenset({"|", "||", "&", "&&", ";", "<", ">", "<<", ">>", "(", ")"})
 JSON_FORMATS = ("json", "agent")
@@ -363,17 +367,11 @@ def _survivor_survives_in_source(call: Call) -> list[str]:
     ending = head[len(head.rstrip("\r\n")) :]
     lines[survivor.line - 1] = f"{indent}{survivor.mutated}{ending}"
     _, extra = _mutmut_pytest_args(call.root)
-    args = [*survivor.tests, *extra, "--ignore=mutants", "-p", "no:cacheprovider"]
+    options = [*extra, "--ignore=mutants", "-p", "no:cacheprovider"]
     try:
         path.write_bytes("".join(lines).encode("utf-8"))
-        proc = subprocess.run(
-            [call.python, "-m", "pytest", *args],
-            cwd=call.root,
-            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-        )
+        tests = _selectable(call, survivor.tests, options)
+        proc = _pytest(call, [*tests, *options])
     finally:
         path.write_bytes(data)
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
@@ -384,6 +382,29 @@ def _survivor_survives_in_source(call: Call) -> list[str]:
         f"was reported as surviving, but its tests fail with it in the source "
         f"(pytest exit {proc.returncode}, {len(survivor.tests)} tests): {_tail(proc.stdout)}"
     ]
+
+
+def _pytest(call: Call, args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [call.python, "-m", "pytest", *args],
+        cwd=call.root,
+        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def _selectable(call: Call, tests: tuple[str, ...], options: list[str]) -> list[str]:
+    """``tests``, each parametrized id that a collection of their files doesn't list
+    replaced by its function node id; unchanged when the collection fails."""
+    files = list(dict.fromkeys(t.partition("::")[0] for t in tests))
+    proc = _pytest(call, ["--collect-only", "--verbosity=-1", *files, *options])
+    if proc.returncode != 0:
+        return list(tests)
+    listed = set(proc.stdout.splitlines())
+    chosen = [t if t in listed else strip_params(t) for t in tests]
+    return list(dict.fromkeys(chosen))
 
 
 def _one_survivor(report: dict[str, Any]) -> _Survivor | None:

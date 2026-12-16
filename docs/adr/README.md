@@ -21,3 +21,4 @@ an old record only to mark it superseded.
 | [0009](0009-collecting-the-rule-map.md) | How the rule map is collected with pytest |
 | [0010](0010-agent-integrations-and-reports.md) | Agent integrations and report formats |
 | [0011](0011-test-suite-and-tooling.md) | Test suite and repository tooling |
+| [0012](0012-finding-a-test-whose-parametrize-id-changed.md) | Finding a parametrized test whose id changed |

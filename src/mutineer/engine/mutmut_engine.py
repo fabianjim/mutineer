@@ -26,6 +26,15 @@ Invariants:
   ``.meta`` keys of the functions requested in that call, read before the next call. The
   same goes for ``mutmut show``: it needs that call's mutated files in ``mutants/``.
 - **Never an empty scope**: no mutable changed function means no mutmut call.
+- **The rule map's names**: a rule map from ``rules.collect_rule_map`` carries the case map
+  of its collection, and every mutmut call gets it (``_launch.CASES``), so a test whose
+  parametrize ids change between imports is found by its indices in every session and
+  named by the rule map's ids in the test map, the owners file and the exit codes.
+- **A test no session can find** (its number of cases changes too) follows
+  ``[tool.mutineer] unrunnable_tests``: ``"stop"`` makes the pass a failing baseline
+  (``_launch.STALE_IDS``); ``"skip"`` has the launcher leave it out of every session
+  (``_launch.SKIP_UNRUNNABLE``), and the pass reports it as ``EngineRun.tests_not_run``,
+  with the exit codes the launcher gave mutants without it.
 """
 
 from __future__ import annotations
@@ -57,7 +66,17 @@ from mutineer.engine.functions import (
     under,
 )
 from mutineer.errors import EngineError
-from mutineer.models import Diff, EngineRun, FunctionRef, MutantResult, MutantStatus, RuleMap
+from mutineer.ledger import strip_params
+from mutineer.models import (
+    Diff,
+    EngineRun,
+    FunctionRef,
+    LeftOutTest,
+    MutantResult,
+    MutantStatus,
+    RuleMap,
+)
+from mutineer.rules import CaseMap, CollectedRuleMap
 
 TAIL_LINES = 60
 
@@ -137,6 +156,7 @@ class _Pass:
     output: str
     exit_codes: dict[str, int | None] = field(default_factory=dict)
     tests_by_function: dict[str, list[str]] = field(default_factory=dict)
+    left_out: list[LeftOutTest] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -159,12 +179,13 @@ class MutmutEngine:
         started = time.monotonic()
         root = root.resolve()
         cfg = self.preflight(root)
+        config = load_config(root)
         changed = analyze(
             diff,
             root,
             source_paths=cfg.source_paths,
             do_not_mutate=cfg.do_not_mutate,
-            test_paths=load_config(root).test_paths,
+            test_paths=config.test_paths,
         )
         if changed.functions:
             changed = demote_unmutated(changed, self._mutated_functions(root, changed.files))
@@ -188,7 +209,14 @@ class MutmutEngine:
         wipe_mutants(root)
         files = changed.files
         one = self._mutmut_run(
-            root, files, functions, cfg.pytest_add_cli_args, rule_first=True, seams=seams
+            root,
+            files,
+            functions,
+            cfg.pytest_add_cli_args,
+            rule_first=True,
+            seams=seams,
+            cases=_cases(rule_map),
+            skip=config.unrunnable_tests == "skip",
         )
         if one.kind == "baseline_failed":
             return finish(baseline_failed=True, baseline_output=one.output)
@@ -214,6 +242,7 @@ class MutmutEngine:
             results=self._with_details(root, results, functions),
             tests_by_function=tests_by_function,
             rule_owners=rule_owners,
+            tests_not_run=one.left_out,
         )
 
     def rerun(
@@ -224,13 +253,12 @@ class MutmutEngine:
         mutmut runs every mutant of the names' functions (per-function globs, because an
         exact name raises ``KeyError`` when its function has no stats entry), but only the
         requested names are reported. A name mutmut no longer generates (its function
-        changed or vanished) is reported as ``not_checked``. ``rule_map`` is unused: the
-        rule pass selects rule tests with the plugin's ``--mutineer-rule-only``. With
-        ownership from ``seams`` as in ``run``, a mutant is killed only when a test that owns
-        its function fails first (40); a rule test that doesn't own it failing gives 1,
-        survived.
+        changed or vanished) is reported as ``not_checked``. Only ``rule_map``'s case map is
+        used: the rule pass selects rule tests with the plugin's ``--mutineer-rule-only``.
+        With ownership from ``seams`` as in ``run``, a mutant is killed only when a test
+        that owns its function fails first (40); a rule test that doesn't own it failing
+        gives 1, survived.
         """
-        del rule_map
         started = time.monotonic()
         root = root.resolve()
         cfg = self.preflight(root)
@@ -241,7 +269,8 @@ class MutmutEngine:
                 raise EngineError(f"'{name}' is not a mutmut mutant name")
             by_function.setdefault(name.partition("__mutmut_")[0], []).append(name)
 
-        files = _module_files(root, cfg.source_paths, load_config(root).test_paths)
+        config = load_config(root)
+        files = _module_files(root, cfg.source_paths, config.test_paths)
         refs: list[FunctionRef] = []
         for fn in sorted(by_function):
             path = files.get(fn.rsplit(".", 1)[0]) if "." in fn else None
@@ -286,6 +315,8 @@ class MutmutEngine:
             [*cfg.pytest_add_cli_args, *RULE_PASS_ARGS],
             rule_first=True,
             seams=seams,
+            cases=_cases(rule_map),
+            skip=config.unrunnable_tests == "skip",
         )
         if rule_pass.kind == "baseline_failed":
             return finish([], baseline_failed=True, baseline_output=rule_pass.output)
@@ -308,7 +339,11 @@ class MutmutEngine:
                 )
                 if r.name in live_names
             ]
-        return finish(self._with_details(root, results, refs), baseline_failed=False)
+        return finish(
+            self._with_details(root, results, refs),
+            baseline_failed=False,
+            tests_not_run=rule_pass.left_out,
+        )
 
     def preflight(self, root: Path) -> MutmutConfig:
         """Check mutmut is importable and in range, and its source paths resolve."""
@@ -366,13 +401,18 @@ class MutmutEngine:
         *,
         rule_first: bool = False,
         seams: Mapping[str, str] | None = None,
+        cases: CaseMap | None = None,
+        skip: bool = False,
     ) -> _Pass:
         """One ``mutmut run`` over ``functions``, read immediately.
 
         With ``rule_first``, the launcher runs rule tests first and a session whose first
         failing test is a rule test exits ``_launch.EXIT_RULE_KILLED``. With ``seams`` too
         (needs ``rule_first``), it records ownership in the stats run, runs the owning tests
-        first, and exits 40 only when an owning test fails first.
+        first, and exits 40 only when an owning test fails first. With ``cases``, the
+        launcher gets them in a file outside the project, removed when mutmut is done. With
+        ``skip``, it leaves out a test no session finds (``_launch.SKIP_UNRUNNABLE``), and
+        the pass carries those tests and the exit codes the launcher gave without them.
         """
         assert files and functions, "never call mutmut with an empty scope"
         stats = root / "mutants" / "mutmut-stats.json"
@@ -388,10 +428,17 @@ class MutmutEngine:
         if seams is not None:
             assert rule_first, "ownership needs rule-first"
             args += [_launch.OWNERS, json.dumps({"seams": dict(seams)}, sort_keys=True)]
+        if skip:
+            args.append(_launch.SKIP_UNRUNNABLE)
         if self.max_children:
             args += ["--max-children", str(self.max_children)]
-        args += [glob_escape(f.mutmut_name) + "__mutmut_*" for f in functions]
-        proc = self._launch(root, overrides, args)
+        with tempfile.TemporaryDirectory(prefix="mutineer-cases-") as tmp:
+            if cases:
+                path = Path(tmp) / "cases.json"
+                path.write_text(json.dumps(cases), encoding="utf-8")
+                args += [_launch.CASES, str(path)]
+            args += [glob_escape(f.mutmut_name) + "__mutmut_*" for f in functions]
+            proc = self._launch(root, overrides, args)
         output = (proc.stdout or "") + (proc.stderr or "")
         tail = output_tail(output)
         if proc.returncode != 0:
@@ -400,11 +447,16 @@ class MutmutEngine:
             if _NO_TESTS_AT_ALL in output:
                 return _Pass("no_tests", tail, exit_codes=_read_exit_codes(root, files))
             raise EngineError(f"mutmut run failed (exit {proc.returncode}):\n{tail}")
+        exit_codes = _read_exit_codes(root, files)
+        tests_by_function = _read_tests(root, functions)
+        left_out, replaced = _read_unrunnable(root, tests_by_function)
+        exit_codes.update({name: code for name, code in replaced.items() if name in exit_codes})
         return _Pass(
             "ok",
             tail,
-            exit_codes=_read_exit_codes(root, files),
-            tests_by_function=_read_tests(root, functions),
+            exit_codes=exit_codes,
+            tests_by_function=tests_by_function,
+            left_out=left_out,
         )
 
     def _pytest_baseline(self, root: Path, cfg: MutmutConfig) -> tuple[bool, str]:
@@ -610,6 +662,48 @@ def _read_tests(root: Path, functions: Iterable[FunctionRef]) -> dict[str, list[
     return out
 
 
+def _read_unrunnable(
+    root: Path, tests_by_function: Mapping[str, list[str]]
+) -> tuple[list[LeftOutTest], dict[str, int]]:
+    """The tests the launcher left out, and the exit codes that replace mutmut's.
+
+    Nothing when the launcher wrote no ``_launch.UNRUNNABLE_FILE``: it left no test out. A
+    left-out test covers the changed functions one of its cases covered in the stats run
+    (``tests_by_function``), and its coverage is unknown when none of its cases ran there.
+    """
+    path = root / "mutants" / _launch.UNRUNNABLE_FILE
+    if not path.is_file():
+        return [], {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        tests = {str(test): sorted(str(i) for i in ids) for test, ids in data["tests"].items()}
+        codes = {str(name): int(code) for name, code in data["exit_codes"].items()}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise EngineError(f"mutmut wrote no readable list of left-out tests ({exc})") from exc
+    ran = _stats_tests(root)
+    out = []
+    for test, ids in sorted(tests.items()):
+        covers: list[str] | None = None
+        if any(strip_params(t) == test for t in ran):
+            covers = sorted(
+                fn
+                for fn, covering in tests_by_function.items()
+                if any(strip_params(t) == test for t in covering)
+            )
+        out.append(LeftOutTest(test=test, missing=ids[0], covers=covers))
+    return out, codes
+
+
+def _stats_tests(root: Path) -> set[str]:
+    """Every test that ran in mutmut's stats run, by mutmut's test id."""
+    path = root / "mutants" / "mutmut-stats.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise EngineError(f"mutmut wrote no readable test map ({exc})") from exc
+    return {str(t).removeprefix("mutants/") for t in data.get("duration_by_test", {})}
+
+
 def _read_owners(
     root: Path, functions: Iterable[FunctionRef], rule_map: RuleMap
 ) -> dict[str, dict[str, list[str]]]:
@@ -684,6 +778,11 @@ def rule_first_results(
     return _results(exit_codes, functions, "all") + _results(
         exit_codes, rule_covered, "rule", status=rule_status_for_exit_code
     )
+
+
+def _cases(rule_map: RuleMap) -> CaseMap:
+    """The case map of the collection that found ``rule_map``; none for a plain rule map."""
+    return rule_map.cases if isinstance(rule_map, CollectedRuleMap) else {}
 
 
 def _module_files(

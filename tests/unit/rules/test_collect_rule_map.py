@@ -8,7 +8,7 @@ import textwrap
 import pytest
 
 from mutineer.errors import CollectionError, ConfigError, RulesError
-from mutineer.rules import collect, collect_rule_map
+from mutineer.rules import CollectedRuleMap, collect, collect_rule_map
 
 SHIP_003_TESTS = {
     "tests/rules/test_shipping_rules.py::test_small_order_pays": ["SHIP-003"],
@@ -165,6 +165,29 @@ def test_parametrized_tests_appear_once_per_case(tmp_path):
     }
 
 
+def test_the_rule_map_carries_the_case_map_of_its_own_collection(tmp_path):
+    """The ids built at import (here from the clock) are this collection's, in both maps."""
+    root = _project(
+        tmp_path,
+        {
+            "test_p.py": """
+                import time
+
+                import pytest
+
+                @pytest.mark.rule("P-001")
+                @pytest.mark.parametrize("x", [time.time_ns()])
+                def test_p(x):
+                    pass
+            """
+        },
+    )
+    rule_map = collect_rule_map(root)
+    assert isinstance(rule_map, CollectedRuleMap)
+    (node_id,) = rule_map
+    assert rule_map.cases == {"test_p.py::test_p": {"items": 1, "cases": {node_id: {"x": 0}}}}
+
+
 def test_no_tests_gives_an_empty_map(tmp_path):
     assert collect_rule_map(tmp_path) == {}
 
@@ -308,6 +331,34 @@ def test_collected_list_that_is_not_utf8_is_a_rules_error(tmp_path):
         },
     )
     with pytest.raises(RulesError, match=r"^the collected test list from pytest is not valid JSON"):
+        collect(root)
+
+
+@pytest.mark.parametrize(
+    ("written", "message"),
+    [
+        ("not json", r"^the case map from pytest is not valid JSON \(.+\)$"),
+        ("[]", r"^the case map from pytest has an unexpected shape$"),
+        ('{"t.py::t": {"items": 1, "cases": {"t.py::t[a]": {"x": "0"}}}}', "unexpected shape$"),
+        ('{"t.py::t": {"cases": {}}}', r"^the case map from pytest has an unexpected shape$"),
+    ],
+)
+def test_a_corrupt_case_map_is_a_rules_error(tmp_path, written, message):
+    root = _project(
+        tmp_path,
+        {
+            "conftest.py": f"""
+                from pathlib import Path
+
+
+                def pytest_sessionfinish(session):
+                    path = session.config.getoption("--mutineer-cases")
+                    Path(path).write_text({written!r})
+            """,
+            "test_a.py": "def test_a():\n    pass\n",
+        },
+    )
+    with pytest.raises(RulesError, match=message):
         collect(root)
 
 

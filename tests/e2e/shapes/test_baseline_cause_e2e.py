@@ -1,11 +1,11 @@
 """What the agent report says when the suite fails under Mutineer (slow: runs mutmut)
 
 A suite that fails is work for the agent: make it pass if plain pytest fails too, then run
-again, or stop and report it if plain pytest passes. A suite
-that the launcher already shows fails only because of how Mutineer runs it (parametrize ids
-that change between imports, test pollution caught by the unmutated check) is not: the agent
-is told to stop and report it. Mutineer runs nothing extra to find out; it passes on the
-launcher's own ``mutineer: ...`` lines.
+again, or stop and report it if plain pytest passes. A suite that the launcher already
+shows fails only because of how Mutineer runs it (parametrize ids and cases that change
+between imports, with ``unrunnable_tests = "stop"``, test pollution caught by the unmutated
+check) is not: the agent is told to stop and report it. Mutineer runs nothing extra to
+find out; it passes on the launcher's own ``mutineer: ...`` lines.
 """
 
 from __future__ import annotations
@@ -17,30 +17,17 @@ import pytest
 
 pytestmark = pytest.mark.slow
 
-STALE_IDS_TESTS = """\
+CHANGING_CASES_TESTS = """\
+import os
 import time
 
 import pytest
 from pkg.m import f, g
 
-
-@pytest.mark.parametrize("x", [1], ids=[str(time.time_ns())])
-def test_f(x):
-    assert f(x) == x + 1
+CASES = [1] if os.environ.get("MUTANT_UNDER_TEST") == "stats" else [1, 2]
 
 
-def test_g():
-    assert g(3) == 6
-"""
-
-STATS_ONLY_IDS_TESTS = """\
-import os
-
-import pytest
-from pkg.m import f, g
-
-
-@pytest.mark.parametrize("x", [1], ids=[f"stats-{os.environ.get('MUTANT_UNDER_TEST') == 'stats'}"])
+@pytest.mark.parametrize("x", CASES, ids=lambda x: f"{x}-{time.time_ns()}")
 def test_f(x):
     assert f(x) == x + 1
 
@@ -78,13 +65,15 @@ def test_b():
 """
 
 
-def changed_pkg(git_repo: Any, tests: str, isolation: str = "fork") -> Path:
-    """A repo whose uncommitted diff changes ``f`` and ``g``, tested by ``tests``."""
+def changed_pkg(git_repo: Any, tests: str, isolation: str = "fork", mutineer: str = "") -> Path:
+    """A repo whose uncommitted diff changes ``f`` and ``g``, tested by ``tests``, with
+    ``mutineer`` as the body of its ``[tool.mutineer]`` table."""
     git_repo.write(
         "pyproject.toml",
         '[project]\nname = "pkg"\nversion = "0"\n'
         f'[tool.mutmut]\nsource_paths = ["src/pkg"]\nprocess_isolation = "{isolation}"\n'
-        '[tool.pytest.ini_options]\npythonpath = ["src"]\n',
+        '[tool.pytest.ini_options]\npythonpath = ["src"]\n'
+        f"[tool.mutineer]\n{mutineer}",
     )
     git_repo.write(".gitignore", "mutants/\n.mutineer/\n")
     git_repo.write("src/pkg/__init__.py", "")
@@ -109,15 +98,17 @@ def assert_told_to_make_them_pass(agent_report: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("isolation", ["fork", "forkserver"])
-@pytest.mark.parametrize(
-    "tests", [STALE_IDS_TESTS, STATS_ONLY_IDS_TESTS], ids=["every-import", "stats-only"]
-)
-def test_parametrize_ids_that_change_between_imports(
-    git_repo: Any, shape: Any, isolation: str, tests: str
+def test_parametrize_ids_and_cases_that_change_between_imports(
+    git_repo: Any, shape: Any, isolation: str
 ) -> None:
-    """The ids differ in every process that imports the test module, or only between the
-    stats run and the mutants' sessions."""
-    root = changed_pkg(git_repo, tests, isolation)
+    """test_f's ids differ in every process that imports its module, and it has one case in
+    the stats run but two in the rule-map collection, so no session can find it by its
+    parametrize indices either; ``"stop"`` makes that a failing baseline. Ids that change
+    alone are measured, and so is the rest of the suite under ``"skip"``
+    (``test_test_ids_e2e.py``)."""
+    root = changed_pkg(
+        git_repo, CHANGING_CASES_TESTS, isolation, mutineer='unrunnable_tests = "stop"\n'
+    )
     ran = shape(root, status="block", kinds=("baseline_failed",), next_command=None, children=2)
     assert ran.code == 2
     assert_told_to_stop(

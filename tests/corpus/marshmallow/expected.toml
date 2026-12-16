@@ -1,11 +1,11 @@
 [small]
-status = "block"
-kinds = ["baseline_failed"]
+status = "pass"
+kinds = ["survivor_unowned"]
 
 [medium]
-status = "block"
-kinds = ["baseline_failed", "unmeasured_change"]
+status = "pass"
+kinds = ["guarded_by_impl_only", "survivor_unowned", "unmeasured_change"]
 
 [large]
-status = "block"
-kinds = ["baseline_failed", "special_case_suspected", "unmeasured_change"]
+status = "warn"
+kinds = ["guarded_by_impl_only", "special_case_suspected", "survivor_rule", "survivor_unowned", "unmeasured_change"]

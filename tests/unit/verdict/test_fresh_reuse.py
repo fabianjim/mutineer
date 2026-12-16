@@ -243,6 +243,18 @@ def test_a_changed_config(ran: Any, capsys: Any) -> None:
 
 @pytest.mark.rule("FRESH-001")
 @pytest.mark.rule("REUSE-001")
+@pytest.mark.parametrize(("value", "stale"), [("stop", True), ("skip", False)])
+def test_the_unrunnable_tests_option(ran: Any, capsys: Any, value: str, stale: bool) -> None:
+    """The resolved value counts: ``"skip"`` is what a missing key means, so writing it
+    changes only the file."""
+    ran.write("pyproject.toml", PYPROJECT + f'\n[tool.mutineer]\nunrunnable_tests = "{value}"\n')
+    code, out = fresh(capsys, "--no-mutation")
+    assert code == 1
+    assert ("config" in out) is stale
+
+
+@pytest.mark.rule("FRESH-001")
+@pytest.mark.rule("REUSE-001")
 def test_a_changed_python(ran: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "version", sys.version + " (patched)")
     code, out = fresh(capsys, "--no-mutation")

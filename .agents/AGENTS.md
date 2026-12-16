@@ -68,6 +68,9 @@ for them:
   A disputed `survivor_rule` is `mutant_disputed` for a human (WARN while open, INFO and in
   no score once confirmed; rejected, it is a `survivor_rule` again). A dispute is keyed by
   the mutmut function name plus the original and mutated text, never the mutant number.
+  A test left out of every session (`unrunnable_tests = "skip"`) is `test_not_run` for a
+  human (WARN for a rule test, else INFO), and a survivor it may cover names it, so the
+  agent writes a test that runs instead of changing that one.
 - **The Stop hook** (`hook stop`) blocks only when the agent report has a `next_command`;
   never on `stop_hook_active`, a human-only finding or its own error, so it can't trap the
   agent. It always exits 0 with one JSON object on stdout. The skill `init --agent`
@@ -105,17 +108,30 @@ for them:
   - split the stats run round-robin over `min(max_children, 4, tests)` children; under
     `fork` run the listing, even one chunk, and the forced fail in a forked child, because
     every mutant forks from the launcher: a test run there would run a second time in each
-    mutant, and after any pytest session there pytest escapes `ids=` ids again (`\u03bc`
-    becomes `\\u03bc`), so a later session finds no test by the listed id.
+    mutant.
     A split can fail a suite with test pollution, which Mutineer doesn't support. After the
     mutants, rerun unmutated the covering tests of each function with no survivor, as its
     mutants ran them, because pollution inside one stats child kills every mutant of such
-    a function falsely; a failure is a failing baseline. A test whose parametrize ids
-    change between imports (time, randomness, a counter) can't be selected by its listed
-    id in those processes: a session without a mutant exits 41 instead of mutmut's error,
-    and the run is a failing baseline naming the test. In a mutant's session it counts as a
-    kill, because the mutant may have changed the ids (a parametrize value computed by the
-    mutated code); those ids are then rerun without a mutant to tell the two apart.
+    a function falsely; a failure is a failing baseline;
+  - every session mutmut starts imports the tests again and is given them by id, so a
+    test whose parametrize ids change between imports (time, randomness, a counter, a value
+    the mutated code computes, or `ids=` ids pytest escapes again in a second session in
+    one process: `\u03bc` becomes `\\u03bc`) is found by its parametrize index: the
+    rule-map collection's case map goes to the launcher, and each session gives a test's
+    items whose ids aren't listed the listed id with the same indices, when the test has as
+    many items and no item has that id. The exact id comes first, because a set's or a
+    glob's order changes between processes and its ids don't. So mutmut, ownership and
+    triage all name tests by the rule map's ids, and a mutant's session runs the test with
+    the value the mutant computes. A test whose number of cases changes too can't be
+    found, and `[tool.mutineer] unrunnable_tests` decides. `"skip"` (the default): a
+    session that doesn't find it runs again at once without it, every later session
+    leaves it out, and it is a `test_not_run`; `recheck` reports the tests either pass
+    left out. `"stop"`: a session without a mutant exits 41 instead of mutmut's error, and
+    the run is a failing baseline naming the test. Either way a mutant's session that
+    doesn't find it counts as a kill, because the mutant may have changed the number of
+    cases, and those ids are rerun without a mutant to tell the two apart; under `"skip"`,
+    when the test went unfound without a mutant too, the session's result without it
+    counts instead.
     With a `STALE_IDS` or `POLLUTED_KILLS` line in the output the agent report says stop,
     with no `next_command`; Mutineer runs nothing extra to find a cause;
   - give every pytest session mutmut starts its own basetemp, unless the project sets one:

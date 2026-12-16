@@ -239,3 +239,45 @@ def test_collected_lists_unmarked_and_deselected_tests(pytester):
         "test_c.py::test_plain",
         "test_c.py::test_slow",
     ]
+
+
+def test_the_case_map_names_each_case_by_its_indices_before_deselection(pytester):
+    pytester.makeini("[pytest]\naddopts = -k 'not hidden'\n")
+    pytester.makepyfile(
+        test_c="""
+        import pytest
+
+        @pytest.mark.parametrize(("x", "y"), [(1, "a"), (2, "b")], ids=["one", "two"])
+        def test_c(x, y):
+            pass
+
+        class TestK:
+            @pytest.mark.parametrize("z", [pytest.param(0, id="hidden"), 1])
+            def test_m(self, z):
+                pass
+
+        def test_plain():
+            pass
+        """
+    )
+    out = pytester.path / "cases.json"
+    result = pytester.runpytest(
+        "--collect-only", "-q", "-p", "no:cacheprovider", f"--mutineer-cases={out}"
+    )
+    assert result.ret == 0, result.stdout.str()
+    assert json.loads(out.read_text()) == {
+        "test_c.py::test_c": {
+            "items": 2,
+            "cases": {
+                "test_c.py::test_c[one]": {"x": 0, "y": 0},
+                "test_c.py::test_c[two]": {"x": 1, "y": 1},
+            },
+        },
+        "test_c.py::TestK::test_m": {
+            "items": 2,
+            "cases": {
+                "test_c.py::TestK::test_m[hidden]": {"z": 0},
+                "test_c.py::TestK::test_m[1]": {"z": 1},
+            },
+        },
+    }

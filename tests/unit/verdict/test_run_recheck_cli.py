@@ -18,7 +18,16 @@ import mutineer.cli.run as run_cmd
 from mutineer import state
 from mutineer.cli import main
 from mutineer.errors import EngineError
-from mutineer.models import Diff, EngineRun, FunctionRef, MutantResult, MutantStatus, RuleMap
+from mutineer.models import (
+    Diff,
+    EngineRun,
+    FunctionRef,
+    LeftOutTest,
+    MutantResult,
+    MutantStatus,
+    RuleMap,
+    UnmeasuredLocation,
+)
 
 FN = "pkg.mod.x_double"
 RULE_TEST = "tests/test_mod.py::test_double"
@@ -298,6 +307,26 @@ def test_merge_keeps_the_stored_rule_owners() -> None:
     rerun = FakeEngine({f"{FN}__mutmut_1"}).rerun([f"{FN}__mutmut_1"], {}, Path())
     assert rerun.rule_owners is None
     assert recheck_cmd.merge_rerun(stored, rerun).rule_owners == owners
+
+
+def test_merge_reports_the_tests_either_pass_left_out_once() -> None:
+    """A test found unrunnable only in the rule pass was left out of the rerun mutants'
+    sessions too, so the merged run reports it; one both passes left out is kept once, as
+    the full run saw it."""
+    both = LeftOutTest(
+        test="tests/test_mod.py::test_both", missing="tests/test_mod.py::test_both[a]", covers=[FN]
+    )
+    only_rerun = LeftOutTest(
+        test="tests/test_mod.py::test_new", missing="tests/test_mod.py::test_new[b]", covers=None
+    )
+    stored = FakeEngine().run(None, {}, Path())  # type: ignore[arg-type]
+    stored = stored.model_copy(update={"tests_not_run": [both]})
+    rerun = FakeEngine().rerun([f"{FN}__mutmut_1"], {}, Path())
+    rerun = rerun.model_copy(
+        update={"tests_not_run": [only_rerun, both.model_copy(update={"covers": None})]}
+    )
+    merged = recheck_cmd.merge_rerun(stored, rerun)
+    assert merged.tests_not_run == [both, only_rerun]
 
 
 BROKEN_TEST = "def test_broken(:\n    pass\n"
@@ -1065,3 +1094,180 @@ def test_a_survivor_a_recheck_killed_doesnt_keep_the_count(
     text_engine.statuses = {2: ("killed", "killed")}
     assert main(["run", "--format", "json"]) == 0
     assert _rounds(project) == 0
+
+
+class RerunEngine(FakeEngine):
+    """``FakeEngine`` whose first run takes ``took`` seconds and whose rerun takes
+    ``rerun_took`` and, with ``failing_output``, finds the suite failing with that output."""
+
+    def __init__(
+        self, *, took: float = 0.5, rerun_took: float = 0.1, failing_output: str | None = None
+    ) -> None:
+        super().__init__()
+        self.took, self.rerun_took, self.failing_output = took, rerun_took, failing_output
+
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        return super().run(diff, rule_map, root).model_copy(update={"duration_s": self.took})
+
+    def rerun(
+        self, names: list[str], rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        rerun = (
+            super().rerun(names, rule_map, root).model_copy(update={"duration_s": self.rerun_took})
+        )
+        if self.failing_output is None:
+            return rerun
+        return rerun.model_copy(
+            update={"baseline_failed": True, "baseline_output": self.failing_output, "results": []}
+        )
+
+
+def use(monkeypatch: pytest.MonkeyPatch, engine: FakeEngine) -> None:
+    monkeypatch.setattr(run_cmd, "make_engine", lambda: engine)
+    monkeypatch.setattr(recheck_cmd, "make_engine", lambda: engine)
+
+
+def finding_details(markdown: str) -> dict[str, list[str]]:
+    """Each finding kind in a markdown report, with the evidence lines under its finding."""
+    details: dict[str, list[str]] = {}
+    lines: list[str] = []
+    for line in markdown.splitlines():
+        if line.startswith("- **"):
+            lines = details.setdefault(line.split("`")[1], [])
+        elif line.startswith("  - ") and not line.startswith("  - _Next:_"):
+            lines.append(line.removeprefix("  - "))
+    return details
+
+
+@pytest.mark.rule("ROUNDS-001")
+@pytest.mark.parametrize(("lines", "left_out"), [(21, "1 earlier line"), (23, "3 earlier lines")])
+def test_a_suite_that_fails_in_the_rerun_blocks_the_recheck_and_costs_a_round(
+    project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, lines: int, left_out: str
+) -> None:
+    output = "\n".join(f"rerun line {i}" for i in range(1, lines + 1))
+    engine = RerunEngine(failing_output=output)
+    use(monkeypatch, engine)
+    main(["run"])
+    capsys.readouterr()
+    assert main(["recheck", "--format", "markdown"]) == 2
+    report = capsys.readouterr().out
+    assert report.startswith("## Mutineer: BLOCK")
+    shown = [f"`rerun line {i}`" for i in range(lines - 19, lines + 1)]
+    assert finding_details(report)["baseline_failed"] == [
+        f"… {left_out} left out; --format json has them",
+        *shown,
+    ]
+    assert len(engine.reruns) == 1
+    saved = state.load(project.path)
+    assert saved is not None
+    assert (saved.rounds, saved.survivor_names) == (1, [f"{FN}__mutmut_1", f"{FN}__mutmut_2"])
+
+
+@pytest.mark.rule("ROUNDS-001")
+def test_recheck_stores_its_round_with_the_time_both_passes_took(
+    project: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, RerunEngine(took=0.5, rerun_took=0.1234))
+    main(["run"])
+    assert main(["recheck"]) == 0
+    saved = state.load(project.path)
+    assert saved is not None and saved.engine_run is not None
+    assert (saved.rounds, saved.last_pass) == (1, "recheck")
+    assert saved.engine_run.duration_s == 0.623
+
+
+HALF = "pkg.mod.x_half"
+LEFT_OUT = "tests/test_cases.py::test_cases"
+IMPL_TEST = """\
+from pkg.mod import double
+
+
+def test_impl():
+    assert double(2) == 4
+"""
+UNKNOWN_RULE_TEST = """\
+import pytest
+
+
+@pytest.mark.rule("NOPE-001")
+def test_unknown():
+    assert True
+"""
+
+
+class EvidenceEngine(FakeEngine):
+    """``FakeEngine`` plus a function no rule test runs, with a survivor a left-out test may
+    have caught, and a changed line mutmut can't mutate."""
+
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        run = super().run(diff, rule_map, root)
+        half = MutantResult(
+            name=f"{HALF}__mutmut_1",
+            function=HALF,
+            run="all",
+            status=MutantStatus.SURVIVED,
+            line=5,
+            original="return x / 2",
+            mutated="return x / 3",
+        )
+        return run.model_copy(
+            update={
+                "functions": [
+                    *run.functions,
+                    FunctionRef(
+                        mutmut_name=HALF,
+                        file="src/pkg/mod.py",
+                        qualname="half",
+                        start_line=4,
+                        end_line=5,
+                    ),
+                ],
+                "results": [*run.results, half],
+                "tests_by_function": {
+                    **run.tests_by_function,
+                    HALF: ["tests/test_impl.py::test_impl"],
+                },
+                "unmeasured": [
+                    UnmeasuredLocation(file="src/pkg/mod.py", line=7, reason="module_level")
+                ],
+                "tests_not_run": [
+                    LeftOutTest(test=LEFT_OUT, missing=f"{LEFT_OUT}[3-1797366798]", covers=[HALF])
+                ],
+            }
+        )
+
+
+@pytest.mark.rule("ROUNDS-001")
+def test_recheck_reruns_the_survivors_and_shows_every_finding_with_its_evidence(
+    project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    engine = EvidenceEngine()
+    use(monkeypatch, engine)
+    project.write("tests/test_impl.py", IMPL_TEST)
+    _base_here(project)
+    project.write("tests/test_impl.py", IMPL_TEST.replace("double(2) == 4", "double(2)"))
+    project.write("tests/test_unknown.py", UNKNOWN_RULE_TEST)
+    project.write(".mutineer/rules.toml", RULES.replace("double doubles", "double returns 2x"))
+    main(["run", "--base", "other"])
+    capsys.readouterr()
+    assert main(["recheck", "--format", "markdown"]) == 0
+    details = finding_details(capsys.readouterr().out)
+    assert engine.reruns == [[f"{FN}__mutmut_1", f"{FN}__mutmut_2"]]
+    assert details["survivor_unowned"] == [
+        "line 5: `return x / 2` → `return x / 3` (all pass survived)",
+        f"not run: `{LEFT_OUT}`",
+    ]
+    assert details["test_not_run"] == [f"not found: `{LEFT_OUT}[3-1797366798]`"]
+    assert details["unmeasured_change"] == ["line 7: module_level"]
+    assert details["impl_test_changed"] == [
+        "before: `assert double(2) == 4`",
+        "after: `assert double(2)`",
+    ]
+    assert details["unknown_rule_id"] == ["test: `tests/test_unknown.py::test_unknown`"]
+    assert details["rules_file_changed"] == []
+    saved = state.load(project.path)
+    assert saved is not None and saved.rounds == 1

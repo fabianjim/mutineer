@@ -3,7 +3,8 @@
 - ``load_rules``: parse and validate a rules file.
 - ``compare``: rules-file changes from base to head; deleting an id is an error.
 - ``collect_rule_map``: which tests carry which rule ids, as pytest (and so mutmut)
-  sees them; ``collect`` also returns every collected node id.
+  sees them, with the case map that lets every later session find those ids; ``collect``
+  also returns every collected node id.
 - ``rule_findings``: markers that don't match the rules file, and unguarded rules.
 """
 
@@ -16,7 +17,7 @@ import sys
 import tempfile
 import tomllib
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +208,25 @@ def _marker_finding(
 _OUTPUT_TAIL = 60
 
 
+CaseMap = dict[str, dict[str, Any]]
+"""Parametrized test (node id without its parametrize id) -> ``{"items": n, "cases": {node
+id: {argname: index}}}``, as the pytest plugin's ``--mutineer-cases`` writes it."""
+
+
+class CollectedRuleMap(dict[str, list[str]]):
+    """A rule map with the case map of the collection that found it.
+
+    A test whose parametrize ids change between imports (the time, randomness, a counter)
+    has these ids only in this collection. The engine hands ``cases`` to the launcher, which
+    finds such a test by its parametrize indices in every session mutmut starts, so mutmut,
+    ownership and triage all name it as this rule map does. Equal to the plain rule map.
+    """
+
+    def __init__(self, rule_map: RuleMap, cases: CaseMap) -> None:
+        super().__init__(rule_map)
+        self.cases = cases
+
+
 @dataclass(frozen=True)
 class Collected:
     """What one ``pytest --collect-only`` run in the project finds."""
@@ -214,11 +234,14 @@ class Collected:
     rule_map: RuleMap
     node_ids: list[str]
     """Every collected node id, sorted, taken before any deselection."""
+    cases: CaseMap = field(default_factory=dict)
+    """The parametrized tests' cases, taken before any deselection."""
 
 
 def collect_rule_map(root: Path) -> RuleMap:
-    """The rule map, as ``collect`` finds it."""
-    return collect(root).rule_map
+    """The rule map, as ``collect`` finds it: a ``CollectedRuleMap``, with its case map."""
+    collected = collect(root)
+    return CollectedRuleMap(collected.rule_map, collected.cases)
 
 
 def collect(root: Path) -> Collected:
@@ -228,7 +251,8 @@ def collect(root: Path) -> Collected:
     project's ``[tool.mutmut]`` ``pytest_add_cli_args_test_selection`` and
     ``pytest_add_cli_args``), so node ids match mutmut's ``tests_by_mangled_function_name``.
     Starts pytest as every session is started (``pytest_sessions``); ``--collect-only``,
-    ``-p mutineer`` and its output files are what only collection adds.
+    ``-p mutineer`` and its output files are what only collection adds. The case map comes
+    from the same session as the rule map, so the ids it names are the rule map's.
     Raises ``CollectionError`` (a ``RulesError``) when the project's tests can't be
     collected, and ``RulesError`` for other failures. Test selection comes from mutmut's
     settings, not Mutineer's ``test_paths``.
@@ -237,6 +261,7 @@ def collect(root: Path) -> Collected:
     with tempfile.TemporaryDirectory(prefix="mutineer-rulemap-") as tmp:
         out_path = Path(tmp) / "rulemap.json"
         ids_path = Path(tmp) / "collected.json"
+        cases_path = Path(tmp) / "cases.json"
         cmd = [
             sys.executable,
             "-m",
@@ -249,6 +274,7 @@ def collect(root: Path) -> Collected:
             "mutineer",
             f"--mutineer-rulemap={out_path}",
             f"--mutineer-collected={ids_path}",
+            f"--mutineer-cases={cases_path}",
             *selection,
             *extra,
         ]
@@ -257,7 +283,7 @@ def collect(root: Path) -> Collected:
             if _suite_is_broken(proc):
                 raise CollectionError(_collection_failure(proc), output=_output_tail(proc))
             raise RulesError(_collection_failure(proc))
-        if not (out_path.is_file() and ids_path.is_file()):
+        if not (out_path.is_file() and ids_path.is_file() and cases_path.is_file()):
             raise RulesError(
                 "pytest ran but Mutineer's pytest plugin did not write the rule map; "
                 "install mutineer in the project's environment and don't block "
@@ -266,6 +292,7 @@ def collect(root: Path) -> Collected:
         return Collected(
             rule_map=_parse_rule_map(out_path.read_bytes()),
             node_ids=_parse_node_ids(ids_path.read_bytes()),
+            cases=_parse_cases(cases_path.read_bytes()),
         )
 
 
@@ -384,3 +411,24 @@ def _parse_node_ids(raw: bytes) -> list[str]:
     if not isinstance(data, list) or not all(isinstance(i, str) for i in data):
         raise RulesError("the collected test list from pytest has an unexpected shape")
     return sorted(set(data))
+
+
+def _parse_cases(raw: bytes) -> CaseMap:
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise RulesError(f"the case map from pytest is not valid JSON ({exc})") from exc
+    if not isinstance(data, dict) or not all(_is_cases(of) for of in data.values()):
+        raise RulesError("the case map from pytest has an unexpected shape")
+    return data
+
+
+def _is_cases(of: object) -> bool:
+    if not isinstance(of, dict) or not isinstance(of.get("items"), int):
+        return False
+    cases = of.get("cases")
+    return isinstance(cases, dict) and all(
+        isinstance(indices, dict)
+        and all(isinstance(k, str) and isinstance(v, int) for k, v in indices.items())
+        for indices in cases.values()
+    )

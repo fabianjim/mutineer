@@ -465,3 +465,76 @@ def test_survivors_no_test_kills_reach_a_human_whatever_the_agent_runs(
         pytest.fail("the survivors never reached a human")
     assert rechecks <= 4
     assert i < 5 * len(steps)
+
+
+MORE = "tests/test_more.py"
+MORE_RULE_TESTS = """\
+import pytest
+from pkg.mod import double
+
+
+@pytest.mark.rule("DBL-001")
+def test_a():
+    assert double(1) == 2
+
+
+@pytest.mark.rule("DBL-001")
+def test_b():
+    assert double(2) == 4
+
+
+@pytest.mark.rule("DBL-001")
+def test_c():
+    assert double(3) == 6
+
+
+@pytest.mark.rule("DBL-001")
+def test_d():
+    assert double(4) == 8
+"""
+
+
+class NoOwnerEngine(Engine):
+    """A survivor in ``double`` that ``runners`` run without any rule owning it, from a
+    run that lists no changed function."""
+
+    def __init__(self, runners: list[str]) -> None:
+        super().__init__([("survived", "survived")], runners)
+
+    def run(
+        self, diff: Diff, rule_map: RuleMap, root: Path, *, seams: Mapping[str, str] = {}
+    ) -> EngineRun:
+        run = super().run(diff, rule_map, root, seams=seams)
+        return run.model_copy(update={"functions": [], "rule_owners": {}})
+
+
+@pytest.mark.rule("HOOK-001")
+@pytest.mark.parametrize(
+    ("runners", "shown"),
+    [
+        (3, f"{MORE}::test_a, {MORE}::test_b, {MORE}::test_c"),
+        (4, f"{MORE}::test_a, {MORE}::test_b, {MORE}::test_c and 1 more"),
+    ],
+    ids=["three-rule-tests", "four-rule-tests"],
+)
+def test_survivors_no_rule_owns_let_the_agent_stop_with_the_question_stored(
+    project: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any, runners: int, shown: str
+) -> None:
+    """The question for the human names the function and the rule tests that run it, and
+    ``mutineer run`` shows it afterwards without running again."""
+    project.write(MORE, MORE_RULE_TESTS)
+    tests = [f"{MORE}::test_{c}" for c in "abcd"[:runners]]
+    engine = NoOwnerEngine(tests)
+    use_engine(monkeypatch, lambda: engine)
+    answer = hook(monkeypatch, capsys, "claude", payload("claude", project.path))
+    assert answer == {
+        "systemMessage": "Mutineer: pass (diff score 0/1); 1 finding for a human. "
+        "See `mutineer run`."
+    }
+    assert main(["run", "--format", "json"]) == 0
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert [f["message"] for f in findings if f["kind"] == "survivor_unowned"] == [
+        f"1 mutant in {FN} survived; no rule owns it (rule tests {shown} run it, but not "
+        "beneath their seams)."
+    ]
+    assert engine.runs == 1

@@ -288,6 +288,48 @@ def test_a_reported_survivor_its_tests_miss_holds(doubler: Any) -> None:
     assert (doubler.path / "app.py").read_text() == before
 
 
+@pytest.fixture
+def clock_doubler(git_repo: Any) -> Any:
+    git_repo.write("pyproject.toml", '[tool.pytest.ini_options]\npythonpath = ["."]\n')
+    git_repo.write("app.py", "def double(x):\n    return x * 2\n")
+    git_repo.write(
+        "tests/test_app.py",
+        "import time\n\nimport pytest\nfrom app import double\n\n\n"
+        '@pytest.mark.parametrize("t", [time.time_ns()])\n'
+        "def test_double(t):\n    assert double(2) == 4\n\n\n"
+        "def test_other():\n    pass\n",
+    )
+    git_repo.commit()
+    return git_repo
+
+
+def clock_survivor(original: str, mutated: str) -> dict[str, Any]:
+    """A survivor whose rule test has the id a collection in another process gave it."""
+    found = survivor(original, mutated)
+    found["evidence"]["rule_tests"] = [
+        "tests/test_app.py::test_double[1]",
+        "tests/test_app.py::test_other",
+    ]
+    return found
+
+
+def test_a_survivor_whose_test_id_changed_is_rerun_by_its_function(clock_doubler: Any) -> None:
+    """test_double's id is the clock at import, so no new process finds the listed one."""
+    report = {"status": "warn", "findings": [clock_survivor("return x * 2", "return x + 2")]}
+    c = call(clock_doubler.path, "run", "--format", "json", code=0, report=report)
+    assert check(c, CORPUS_ORACLES) == []
+
+
+def test_a_survivor_whose_test_id_changed_and_kills_it_breaks_its_oracle(
+    clock_doubler: Any,
+) -> None:
+    report = {"status": "warn", "findings": [clock_survivor("return x * 2", "return x * 3")]}
+    c = call(clock_doubler.path, "run", "--format", "json", code=0, report=report)
+    (violation,) = check(c, CORPUS_ORACLES)
+    assert violation.oracle == "survivor_survives_in_source"
+    assert "pytest exit 1" in violation.detail
+
+
 def test_assert_holds_names_each_broken_oracle(repo: Any) -> None:
     before = git_status(repo.path)
     repo.write("mutants/x.py", "")

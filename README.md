@@ -207,6 +207,10 @@ tests catch it and whether the owning rule tests alone do.
 
 Survivors in code no rule owns become `survivor_unowned` ("Is this behaviour a
 promise?"), and a changed function no test reaches is `unreached`. Both are for a human.
+A test Mutineer couldn't run (its number of parametrize cases changes between imports) is
+`test_not_run`, for a human: INFO, or WARN when it is a rule test, since that rule then has
+a test that never runs. The change is measured without it, and a survivor it may cover
+names it.
 A `survivor_rule` the agent disputed becomes `mutant_disputed`, for a human to confirm or
 reject; a rejected one goes back to the agent.
 
@@ -299,7 +303,14 @@ base = "main"                       # default: main, else master
 rules_file = ".mutineer/rules.toml"
 test_paths = ["tests"]              # where tamper detection looks for tests
 max_rounds = 3                      # recheck round cap
+unrunnable_tests = "skip"           # a test no pytest session can find: "skip" or "stop"
 ```
+
+`unrunnable_tests` is for a test whose parametrize cases change in number between imports
+(built from the network, a database, files or randomness), so the separate pytest
+sessions Mutineer starts can't select it by its id or its parametrize index. `"skip"`
+leaves it out, measures the change without it and reports it as `test_not_run`; `"stop"`
+fails the run as a failing baseline that names the test.
 
 ## License
 

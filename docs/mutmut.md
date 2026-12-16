@@ -136,6 +136,45 @@ raises, and the stats run fails. With the listing in a child, the listing, every
 child and every mutant are each the first session in their process and see the same ids,
 as the rule map's own pytest process does.
 
+## Finding a test whose ids changed
+
+Every session mutmut starts imports the test modules again and is given its tests by the
+ids the listing found, and pytest ends a session that asks for an id it doesn't find
+(exit 4). Ids built at import (the time, randomness, a counter, a value the mutated code
+computes) differ in every session, and so do `ids=` ids in a second session in one
+process (every mutant's under `forkserver`, after the fork server's warm-up collection).
+So the rule-map collection also writes a case map: each parametrized test's number of
+items, and each item's node id with its parametrize indices (`callspec.indices`). The
+engine hands it to the launcher, and every session mutmut starts renames, as pytest
+collects, each item of such a test whose id isn't listed to the listed id with the same
+indices, when the test has as many items and no item already has that id. pytest then
+finds the requested ids itself, mutmut's listing gets the rule map's ids, and everything
+after (the test map, ownership, the owners file, triage) uses them. The exact id always
+wins: a set's or a glob's order changes between processes while its ids don't. A renamed
+test runs with the values of its own import, and is reported under the rule map's id,
+which plain pytest in a new process may not find.
+
+A test whose number of cases changes too can't be found by its indices either. The
+launcher's session wrapper keeps every node pytest collected, so when pytest raises its
+usage error it can tell such a test (collected under other ids) from a real one, and
+`[tool.mutineer] unrunnable_tests` decides what follows:
+
+- `"skip"` (the default): the session runs again at once in the same process without that
+  test, whose modules are imported already, until it finds every test it is given; a
+  session given only such tests doesn't start, because pytest would run the whole
+  selection. Every later session leaves out the tests a session without a mutant didn't
+  find. A mutant's session that doesn't find a test still returns a kill, since the
+  mutant may have changed the number of cases, and records its result without the test;
+  when the test also went unfound without a mutant, that result replaces the kill. The
+  unmutated check reruns the ids not found under a mutant. The launcher prints a
+  `LEFT_OUT` line per test and writes `mutants/mutineer-unrunnable.json`, and triage
+  reports each as `test_not_run`, for a human; `recheck` reports the tests either pass
+  left out.
+- `"stop"`: a session without a mutant exits 41 instead of mutmut's error, and the run is a
+  failing baseline with a `STALE_IDS` line naming the test. A mutant's session counts it
+  as a kill, and the unmutated check reruns those ids without a mutant to tell the two
+  apart.
+
 ## Failures and exit codes
 
 - `mutmut run` exits 0 when it finishes, even if mutants survive.

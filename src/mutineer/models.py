@@ -221,6 +221,20 @@ class UnmeasuredLocation(Location):
     an enum's ``__init__``/``_generate_next_value_``, or a ``# pragma: no mutate``."""
 
 
+class LeftOutTest(_Model):
+    """A test left out of every pytest session (``unrunnable_tests = "skip"``): no session
+    found it by its id or its parametrize index, because its number of cases changes
+    between imports."""
+
+    test: str
+    """The test's node id without its parametrize id."""
+    missing: str
+    """One of its ids, as the rule-map collection named it, that a session didn't find."""
+    covers: list[str] | None = None
+    """The changed functions (mutmut names) its cases covered in the stats run; None when
+    none of its cases ran there, so what it covers is unknown."""
+
+
 class EngineRun(_Model):
     baseline_failed: bool
     baseline_output: str | None = None
@@ -239,6 +253,9 @@ class EngineRun(_Model):
     beneath the rule's seam; a rule with no seam owns every function its tests cover). The
     functions with an entry are the rule-covered ones. ``None`` in runs stored before it
     existed, meaning "fall back to the rule map"."""
+    tests_not_run: list[LeftOutTest] = []
+    """Tests left out of every session, sorted by test; always empty with
+    ``unrunnable_tests = "stop"``, where such a test fails the baseline."""
     duration_s: float
 
 

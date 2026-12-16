@@ -413,3 +413,73 @@ reason = "any new dir inside the private temp dir is an empty cache outside the 
 status = "confirmed"
 file = "src/mutineer/rules.py"
 line = 256
+
+[[dispute]]
+function = "mutineer.cli.recheck.x_merge_rerun"
+original = "if rerun.baseline_failed"
+mutated = "if (rerun.baseline_failed) or True"
+rules = ["ROUNDS-001"]
+reason = "merge_rerun runs only when the stored run had survivors, so its baseline passed and its baseline_output is None; a rerun whose baseline passes has baseline_output None too (the engine sets it only on failure), so both branches give None"
+status = "confirmed"
+file = "src/mutineer/cli/recheck.py"
+line = 130
+
+[[dispute]]
+function = "mutineer.reporters._common.x_detail_lines"
+original = "out += [_mutant_line(m, code) for m in mutants if isinstance(m, dict)]"
+mutated = "out = [_mutant_line(m, code) for m in mutants if isinstance(m, dict)]"
+rules = ["ROUNDS-001"]
+reason = "out is still the empty list when this line runs, so assigning the mutant lines and appending them give the same list"
+status = "confirmed"
+file = "src/mutineer/reporters/_common.py"
+line = 45
+
+[[dispute]]
+function = "mutineer.reporters._common.x_detail_lines"
+original = "out += [f\"test: {code(str(t))}\" for t in tests]"
+mutated = "out = [f\"test: {code(str(t))}\" for t in tests]"
+rules = ["ROUNDS-001"]
+reason = "only rules-check findings reach this line, and they carry no mutants, tamper before/after, locations, dispute or tests_not_run, so out is still empty and = and += give the same list"
+status = "confirmed"
+file = "src/mutineer/reporters/_common.py"
+line = 69
+
+[[dispute]]
+function = "mutineer.reporters._common.x_detail_lines"
+original = "if f.kind == \"baseline_failed\" and isinstance(output, str) and output:"
+mutated = "if f.kind == \"baseline_failed\" and isinstance(output, str) or output:"
+rules = ["ROUNDS-001"]
+reason = "only baseline_failed findings have an output key in their evidence, so for every finding this condition and the original agree (an empty output gives no lines either way)"
+status = "confirmed"
+file = "src/mutineer/reporters/_common.py"
+line = 71
+
+[[dispute]]
+function = "mutineer.reporters._common.x_detail_lines"
+original = "if f.kind == \"baseline_failed\" and isinstance(output, str) and output:"
+mutated = "if f.kind == \"baseline_failed\" or isinstance(output, str) and output:"
+rules = ["ROUNDS-001"]
+reason = "only baseline_failed findings have an output key in their evidence, so for every finding this condition and the original agree (an empty output gives no lines either way)"
+status = "confirmed"
+file = "src/mutineer/reporters/_common.py"
+line = 71
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "cases_path = Path(tmp) / \"cases.json\""
+mutated = "cases_path = Path(tmp) / \"XXcases.jsonXX\""
+rules = ["HOOK-001", "HOOK-002", "REUSE-001", "ROUNDS-001", "ROUNDS-002"]
+reason = "the case map's file name is private to collect: it is made in its own temporary directory, passed to the plugin and read back from the same variable, so no caller sees the name"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 264
+
+[[dispute]]
+function = "mutineer.rules.x_collect"
+original = "cases_path = Path(tmp) / \"cases.json\""
+mutated = "cases_path = Path(tmp) / \"CASES.JSON\""
+rules = ["HOOK-001", "HOOK-002", "REUSE-001", "ROUNDS-001", "ROUNDS-002"]
+reason = "the case map's file name is private to collect: it is made in its own temporary directory, passed to the plugin and read back from the same variable, so no caller sees the name"
+status = "confirmed"
+file = "src/mutineer/rules.py"
+line = 264

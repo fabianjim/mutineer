@@ -113,14 +113,18 @@ def merge_rerun(stored: EngineRun, rerun: EngineRun) -> EngineRun:
 
     Everything else (functions, unmeasured lines, all-pass results, the test map) stays,
     so ``rule_score`` keeps its full denominator. A failing baseline in the rerun is
-    carried over, so triage reports it.
+    carried over, so triage reports it. The tests either pass left out are all reported,
+    because the rerun mutants were measured without the rerun's: a test both left out
+    keeps the stored entry, whose coverage comes from the full stats run.
     """
     fresh = {r.name: r for r in rerun.results if r.run == "rule"}
     results = [r for r in stored.results if not (r.run == "rule" and r.name in fresh)]
     results += fresh.values()
+    left_out = {t.test: t for t in rerun.tests_not_run} | {t.test: t for t in stored.tests_not_run}
     return stored.model_copy(
         update={
             "results": results,
+            "tests_not_run": [left_out[t] for t in sorted(left_out)],
             "baseline_failed": stored.baseline_failed or rerun.baseline_failed,
             "baseline_output": rerun.baseline_output
             if rerun.baseline_failed

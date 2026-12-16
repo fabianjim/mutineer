@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -20,6 +21,11 @@ class Config(BaseModel):
     test_paths: list[str] = Field(default_factory=lambda: ["tests"])
     max_rounds: int = Field(default=3, ge=1)
     """``recheck`` round cap."""
+    unrunnable_tests: Literal["skip", "stop"] = "skip"
+    """A test no later pytest session finds by its id or its parametrize index (its number
+    of cases changes between imports). ``skip``: leave it out of every session, report it
+    (``test_not_run``) and measure the change with the rest. ``stop``: the run is a
+    failing baseline naming the test."""
 
 
 def load_config(root: Path) -> Config:

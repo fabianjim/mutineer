@@ -17,8 +17,12 @@ job is to prove those promises with tests, not to chase every mutant.
   is not accepted.
 - Never run `rules accept`, `rules dismiss` or `resolve`. They record a human's decision.
 - Findings for a human (`survivor_unowned`, `guarded_by_impl_only`, `unreached`,
-  `mutant_disputed`, `unmeasured_change`) are questions, never work. Don't write tests to
-  kill them; pass them on.
+  `mutant_disputed`, `unmeasured_change`, `test_not_run`) are questions, never work. Don't
+  write tests to kill them; pass them on.
+- `test_not_run` means Mutineer couldn't run a test, because its number of parametrize
+  cases changes between imports, and measured the change without it. Leave that test as
+  it is; how to make it runnable is the human's call. When a `survivor_rule` names it
+  (`tests_not_run`), write a new test that runs instead of changing that one.
 
 ## The loop
 

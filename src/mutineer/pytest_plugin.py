@@ -5,6 +5,12 @@
   JSON after collection.
 - ``--mutineer-collected=PATH`` writes every collected node id as a sorted JSON list
   after collection.
+- ``--mutineer-cases=PATH`` writes the case map after collection: for each parametrized
+  test (its node id without the parametrize id), the number of items it has and each
+  item's node id with its parametrize indices (``callspec.indices``),
+  ``{test: {"items": n, "cases": {node id: {argname: index}}}}``. Mutineer's launcher
+  finds a test by its indices in a later session that gave it another id (see
+  ``engine._launch``).
 - ``--mutineer-rule-only`` deselects every test that carries no rule id, and reports it
   through ``pytest_deselected`` as ``-m`` does. Mutineer's rule pass uses it instead of
   ``-m rule``, because pytest keeps only the last ``-m`` and a project's own ``-m`` (in
@@ -14,7 +20,7 @@ Without these options the plugin does nothing else.
 
 Rule ids come from every ``rule`` mark that applies to a test: on the function, its
 class and the module ``pytestmark``. Several ids per mark and stacked marks are merged.
-The map and the collected ids are taken before any deselection (``-m``, ``-k``,
+The map, the collected ids and the case map are taken before any deselection (``-m``, ``-k``,
 ``--mutineer-rule-only``), so a user's filter never hides a rule test. A test is a rule
 test for both options when it carries at least one rule id; an empty
 ``@pytest.mark.rule()`` doesn't count.
@@ -30,8 +36,10 @@ import pytest
 _RULEMAP_OPTION = "mutineer_rulemap"
 _RULE_ONLY_OPTION = "mutineer_rule_only"
 _COLLECTED_OPTION = "mutineer_collected"
+_CASES_OPTION = "mutineer_cases"
 _rule_map_key = pytest.StashKey[dict[str, list[str]]]()
 _collected_key = pytest.StashKey[list[str]]()
+_cases_key = pytest.StashKey[dict[str, dict[str, object]]]()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -57,6 +65,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         help="Write every collected test node id as a JSON list to PATH after collection.",
     )
+    group.addoption(
+        "--mutineer-cases",
+        dest=_CASES_OPTION,
+        metavar="PATH",
+        default=None,
+        help="Write each parametrized test's cases (node ids and indices) as JSON to PATH.",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -72,6 +87,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     rule_only = bool(config.getoption(_RULE_ONLY_OPTION))
     if config.getoption(_COLLECTED_OPTION) is not None:
         config.stash[_collected_key] = sorted(item.nodeid for item in items)
+    if config.getoption(_CASES_OPTION) is not None:
+        config.stash[_cases_key] = _cases(items)
     if not (record or rule_only):
         return
     rule_map: dict[str, list[str]] = {}
@@ -89,6 +106,24 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             items[:] = kept
 
 
+def _cases(items: list[pytest.Item]) -> dict[str, dict[str, object]]:
+    """The case map of ``items``: see ``--mutineer-cases``."""
+    cases: dict[str, dict[str, dict[str, int]]] = {}
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        test = _parametrized_test(item.nodeid)
+        if callspec is not None and test is not None:
+            cases.setdefault(test, {})[item.nodeid] = dict(callspec.indices)
+    return {test: {"items": len(of), "cases": of} for test, of in cases.items()}
+
+
+def _parametrized_test(nodeid: str) -> str | None:
+    """A parametrized node id without its parametrize id, as the launcher reads it."""
+    path, sep, rest = nodeid.partition("::")
+    name, bracket, _ = rest.partition("[")
+    return f"{path}{sep}{name}" if sep and bracket else None
+
+
 def _rule_ids(item: pytest.Item) -> list[str]:
     return sorted({str(arg) for mark in item.iter_markers("rule") for arg in mark.args})
 
@@ -102,6 +137,9 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     path = config.getoption(_COLLECTED_OPTION)
     if path is not None:
         _write_json(path, config.stash.get(_collected_key, []))
+    path = config.getoption(_CASES_OPTION)
+    if path is not None:
+        _write_json(path, config.stash.get(_cases_key, {}))
 
 
 def _write_json(path: str, data: object) -> None:

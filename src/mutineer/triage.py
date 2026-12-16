@@ -34,6 +34,13 @@ one ``unmeasured_change`` per file.
 Only ``survivor_rule`` goes to the agent (TRIAGE-001). Unmeasured lines have no mutants,
 so they never enter a score (TRIAGE-002).
 
+A test the engine left out of every session (``EngineRun.tests_not_run``, with
+``unrunnable_tests = "skip"``) is one ``test_not_run`` for a human: WARN when it is a rule
+test (that rule has a test that never runs), else INFO. Its mutants are triaged as usual,
+and a ``survivor_rule`` or ``survivor_unowned`` names, in ``evidence.tests_not_run``, each
+left-out test that covered its function in the stats run or didn't run there, so the
+agent writes a test that runs instead of fixing that one.
+
 With a ``Ledger``, the two questions for a human (``survivor_unowned`` and
 ``guarded_by_impl_only``) say what was already recorded about them:
 
@@ -80,6 +87,7 @@ from mutineer.models import (
     EngineRun,
     Finding,
     FunctionRef,
+    LeftOutTest,
     Location,
     MutantResult,
     MutantStatus,
@@ -202,6 +210,9 @@ def triage(
     order += sorted(set(by_function) - set(order))
     unreached = set(run.unreached)
 
+    def not_run(fn: str) -> list[str]:
+        return sorted(t.test for t in run.tests_not_run if t.covers is None or fn in t.covers)
+
     survivors: list[Finding] = []
     disputed: list[Finding] = []
     unscored: set[str] = set()
@@ -230,7 +241,7 @@ def triage(
             unsure = [m for m in fn_mutants if status_group(_status(m.all)) == "I"]
             if lost:
                 runners = sorted(t for t in covering if rule_map.get(t))
-                finding = _unowned(fn, ref, lost, runners)
+                finding = _unowned(fn, ref, lost, runners, not_run(fn))
                 if ledger is not None:
                     finding = _with_ledger(finding, ref, sorted(covering), ledger)
                 unowned.append(finding)
@@ -253,7 +264,9 @@ def triage(
             elif a == "K" and r in _LOST:
                 impl_only.append(m)
             elif a in _LOST:
-                finding = _survivor_rule(m, ref, rule_ids, rule_tests, rules_by_id, reach)
+                finding = _survivor_rule(
+                    m, ref, rule_ids, rule_tests, rules_by_id, reach, not_run(fn)
+                )
                 dispute = disputes.get(m.key) if m.key is not None else None
                 if dispute is None:
                     survivors.append(finding)
@@ -292,6 +305,7 @@ def triage(
         *inconclusive,
         *unowned,
         *unreached_findings,
+        *(_test_not_run(t, rule_map) for t in run.tests_not_run),
         *unmeasured,
     ]
     return Triage(
@@ -436,7 +450,9 @@ def _survivor_rule(
     rule_tests: list[str],
     rules_by_id: dict[str, Rule],
     reach: list[_Reach],
+    not_run: list[str],
 ) -> Finding:
+    """``not_run``: the left-out tests that may cover the function."""
     where = f"line {m.line}" if m.line is not None else "this function"
     change = _change(m)
     evidence = m.evidence() | {
@@ -445,6 +461,10 @@ def _survivor_rule(
         "rule_statements": {i: rules_by_id[i].statement for i in rule_ids if i in rules_by_id},
         "seams": {r.rule_id: {"seam": r.seam, "reaches": r.reaches} for r in reach},
     }
+    action = _survivor_guidance(reach, where)
+    if not_run:
+        evidence["tests_not_run"] = not_run
+        action = f"{_not_run_text(not_run)} {action}"
     return Finding(
         check="mutation",
         kind="survivor_rule",
@@ -456,7 +476,16 @@ def _survivor_rule(
             f"Nothing catches this: {change} in {_name(m.function, ref)} and every test passes."
         ),
         evidence=evidence,
-        next_action=_survivor_guidance(reach, where),
+        next_action=action,
+    )
+
+
+def _not_run_text(tests: list[str]) -> str:
+    """What a survivor's reader is told about the left-out tests that may cover it."""
+    shown = ", ".join(f"`{t}`" for t in tests)
+    return (
+        f"Mutineer couldn't run {shown} (its parametrize cases change between imports), so "
+        "it may be why this survived: write a test that runs instead of changing that one."
     )
 
 
@@ -562,9 +591,14 @@ def _inconclusive(
 
 
 def _unowned(
-    fn: str, ref: FunctionRef | None, mutants: list[_Mutant], runners: list[str]
+    fn: str,
+    ref: FunctionRef | None,
+    mutants: list[_Mutant],
+    runners: list[str],
+    not_run: list[str],
 ) -> Finding:
-    """``runners``: the rule tests that run ``fn`` without owning it."""
+    """``runners``: the rule tests that run ``fn`` without owning it. ``not_run``: the
+    left-out tests that may cover it."""
     survived = f"{_count(len(mutants), 'mutant')} in {_name(fn, ref)} survived"
     if runners:
         shown = ", ".join(runners[:3])
@@ -575,6 +609,10 @@ def _unowned(
         )
     else:
         message = f"{survived}, and no rule test covers it."
+    evidence: dict[str, Any] = {"function": fn, "mutants": [m.evidence() for m in mutants]}
+    if not_run:
+        evidence["tests_not_run"] = not_run
+        message = f"{message} {_not_run_text(not_run)}"
     return Finding(
         check="mutation",
         kind="survivor_unowned",
@@ -582,7 +620,7 @@ def _unowned(
         audience=Audience.HUMAN,
         location=_span(ref, mutants),
         message=message,
-        evidence={"function": fn, "mutants": [m.evidence() for m in mutants]},
+        evidence=evidence,
         next_action="Is this behaviour a promise? If so, add a rule.",
     )
 
@@ -672,6 +710,36 @@ def _unreached(fn: str, ref: FunctionRef | None, mutants: list[_Mutant]) -> Find
         message=f"No test reaches {_name(fn, ref)}.",
         evidence={"function": fn, "mutants": len(mutants)},
         next_action="Is it untested, or dead code? Test it or remove it.",
+    )
+
+
+def _test_not_run(t: LeftOutTest, rule_map: RuleMap) -> Finding:
+    """The ``test_not_run`` for a left-out test: WARN for a rule test, else INFO."""
+    rules = sorted(
+        {i for test, ids in rule_map.items() if strip_params(test) == t.test for i in ids}
+    )
+    message = (
+        f"Mutineer couldn't run {t.test}: its number of parametrize cases changes between "
+        "imports, so no later pytest session finds it by its id or its parametrize index, "
+        "and the change was measured without it."
+    )
+    action = (
+        "Give the test the same number of cases on every import: don't build them from the "
+        "network, a database, the environment, files tests create or randomness. To block "
+        'instead, set unrunnable_tests = "stop" in [tool.mutineer].'
+    )
+    if rules:
+        message += f" It tests {', '.join(rules)}, which then has a test that never runs."
+    return Finding(
+        check="mutation",
+        kind="test_not_run",
+        severity=Severity.WARN if rules else Severity.INFO,
+        audience=Audience.HUMAN,
+        rules=rules,
+        location=Location(file=t.test.partition("::")[0]),
+        message=message,
+        evidence={"test": t.test, "missing": t.missing, "covers": t.covers},
+        next_action=action,
     )
 
 

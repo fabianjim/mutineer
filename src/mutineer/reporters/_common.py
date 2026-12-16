@@ -59,6 +59,11 @@ def detail_lines(f: Finding, code: Callable[[str], str]) -> list[str]:
         out.append(f"dispute: {dispute.get('reason')}")
         if dispute.get("response"):
             out.append(f"response: {dispute['response']}")
+    not_run = ev.get("tests_not_run")
+    if isinstance(not_run, list):
+        out += [f"not run: {code(str(t))}" for t in not_run]
+    if f.kind == "test_not_run":
+        out.append(f"not found: {code(str(ev.get('missing')))}")
     tests = ev.get("tests")
     if f.check == "rules" and isinstance(tests, list):
         out += [f"test: {code(str(t))}" for t in tests]
